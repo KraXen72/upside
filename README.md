@@ -164,6 +164,22 @@ directly; in VS Code, use a Kotlin language server extension.
 | Run in an app | `./gradlew publishToMavenLocal` | Publishes the current code as version `version` from `gradle.properties` to `~/.m2`; apps that list `mavenLocal()` for the group use it |
 | Release | `scripts/release.sh [minor\|patch\|major]` | Bumps the version, tests, commits, tags, pushes and creates the GitHub release; JitPack then builds the tag |
 
+### Trying it on an emulator
+
+The `sample` app and `tools/fake_github.py` run the whole flow locally: sign-in through a Custom
+Tab, check, download, verification, the install permission and the install itself.
+
+1. Build the installed version and the update:
+   `./gradlew :sample:assembleDebug -Psample.versionCode=2`, copy
+   `sample/build/outputs/apk/debug/sample-debug.apk` to `build/e2e/sample-v2.apk`, then build
+   again without the property and install that APK with `adb install`.
+2. Serve the update: `tools/fake_github.py build/e2e/sample-v2.apk`. The emulator reaches it at
+   `http://10.0.2.2:8765`, the address the sample app uses.
+3. Open the sample, sign in ("Authorize" on the fake page), and tap "Check now", then "Install".
+
+On emulator images with Google Play, Play Protect asks to scan the unknown app before each
+install; "More details" → "Install without scanning" continues.
+
 `scripts/release.sh` prefills the release notes with the commit subjects since the last release
 and opens them in `$EDITOR`. It asks for a final confirmation before pushing. `--yes` skips the
 editor and the confirmation (also when `CI` is set), `-m <notes>` replaces the notes, and

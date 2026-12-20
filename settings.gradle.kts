@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "upside"
 include(":upside", ":upside-compose", ":upside-xml")
+// a small app for trying Upside on an emulator against tools/fake_github.py; not published
+include(":sample")

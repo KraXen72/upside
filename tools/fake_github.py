@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""A local stand-in for github.com and api.github.com, for trying Upside on an emulator.
+
+It serves one repository whose latest release holds ``APK`` and the ``update.json`` that
+``upside_manifest.py`` writes for it. Sign-in shows an "Authorize" link like GitHub's page and
+checks the PKCE verifier; asset downloads redirect to ``/storage/...`` like GitHub's.
+
+Usage::
+
+    tools/fake_github.py sample/build/outputs/apk/debug/sample-debug-v2.apk --repo friends/sample
+
+The sample app reaches it at http://10.0.2.2:8765 from the emulator.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import secrets
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from upside_manifest import build_manifest  # noqa: E402
+
+MANIFEST_ASSET_ID = 1
+APK_ASSET_ID = 2
+LOGIN = "friend"
+
+
+class FakeGitHub:
+    """State shared by all requests: the release and the sign-ins in progress."""
+
+    def __init__(self, apk: Path, repo: str, changelog: str):
+        self.repo = repo
+        self.apk_name = f"sample-{apk.stem}.apk"
+        self.apk_bytes = apk.read_bytes()
+        manifest = build_manifest(apk, self.apk_name, changelog)
+        self.manifest_bytes = json.dumps(manifest, indent=2).encode()
+        self.version_name = manifest["versionName"]
+        self.codes: dict[str, str] = {}  # authorization code -> PKCE challenge
+        self.tokens: set[str] = set()
+
+    def release(self) -> dict:
+        return {
+            "tag_name": f"v{self.version_name}",
+            "assets": [
+                {"id": MANIFEST_ASSET_ID, "name": "update.json", "size": len(self.manifest_bytes)},
+                {"id": APK_ASSET_ID, "name": self.apk_name, "size": len(self.apk_bytes)},
+            ],
+        }
+
+
+def s256(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode()).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def make_handler(github: FakeGitHub) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            url = urlparse(self.path)
+            query = {key: values[0] for key, values in parse_qs(url.query).items()}
+
+            if url.path == "/login/oauth/authorize":
+                return self.authorize_page(query)
+            if url.path == f"/storage/{MANIFEST_ASSET_ID}":
+                return self.send(200, github.manifest_bytes, "application/json")
+            if url.path == f"/storage/{APK_ASSET_ID}":
+                return self.send(200, github.apk_bytes, "application/vnd.android.package-archive")
+
+            if self.headers.get("Authorization", "").removeprefix("Bearer ") not in github.tokens:
+                return self.send_json(401, {"message": "Bad credentials"})
+            if url.path == "/user":
+                return self.send_json(200, {"login": LOGIN})
+            if url.path == f"/repos/{github.repo}/releases/latest":
+                return self.send_json(200, github.release())
+            prefix = f"/repos/{github.repo}/releases/assets/"
+            if url.path.startswith(prefix):
+                self.send_response(302)
+                self.send_header("Location", f"/storage/{url.path.removeprefix(prefix)}")
+                self.end_headers()
+                return None
+            return self.send_json(404, {"message": "Not Found"})
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", 0))
+            form = {key: values[0] for key, values in parse_qs(self.rfile.read(length).decode()).items()}
+            if urlparse(self.path).path != "/login/oauth/access_token":
+                return self.send_json(404, {"message": "Not Found"})
+
+            # refresh tokens are not tracked, so a restarted server still accepts the app's one
+            refreshing = form.get("grant_type") == "refresh_token"
+            challenge = github.codes.pop(form.get("code", ""), None)
+            if not refreshing and (challenge is None or s256(form.get("code_verifier", "")) != challenge):
+                return self.send_json(200, {"error": "bad_verification_code"})
+            token = secrets.token_hex(16)
+            github.tokens.add(token)
+            return self.send_json(200, {
+                "access_token": token,
+                "expires_in": 28800,
+                "refresh_token": secrets.token_hex(16),
+                "refresh_token_expires_in": 15811200,
+            })  # fmt: off
+
+        def authorize_page(self, query: dict[str, str]) -> None:
+            code = secrets.token_hex(8)
+            github.codes[code] = query.get("code_challenge", "")
+            target = f"{query['redirect_uri']}?{urlencode({'code': code, 'state': query.get('state', '')})}"
+            page = (
+                "<!doctype html><meta name=viewport content='width=device-width'>"
+                "<h2>Fake GitHub</h2><p>Authorize the Upside sample?</p>"
+                f"<p><a href='{target}' style='font-size:24px'>Authorize</a></p>"
+            )
+            self.send(200, page.encode(), "text/html")
+
+        def send_json(self, status: int, body: dict) -> None:
+            self.send(status, json.dumps(body).encode(), "application/json")
+
+        def send(self, status: int, body: bytes, content_type: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    return Handler
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("apk", type=Path, help="the APK the latest release offers")
+    parser.add_argument("--repo", default="friends/sample")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--changelog", default="## Changes\n- Something new\n- A fixed bug")
+    args = parser.parse_args()
+
+    github = FakeGitHub(args.apk, args.repo, args.changelog)
+    server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(github))
+    print(f"Fake GitHub on port {args.port}: {args.repo} {github.version_name}", flush=True)
+    server.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
