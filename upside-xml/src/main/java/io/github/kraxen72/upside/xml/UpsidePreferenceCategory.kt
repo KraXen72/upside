@@ -26,7 +26,8 @@ import kotlinx.coroutines.launch
  * <io.github.kraxen72.upside.xml.UpsidePreferenceCategory />
  * ```
  *
- * The rows use the host's preference styling, so they match the rest of the settings.
+ * The rows use the host's preference styling, so they match the rest of the settings, and
+ * reserve icon space only when the category does.
  */
 public class UpsidePreferenceCategory @JvmOverloads constructor(
     context: Context,
@@ -77,7 +78,11 @@ public class UpsidePreferenceCategory @JvmOverloads constructor(
     override fun onAttachedToHierarchy(preferenceManager: PreferenceManager) {
         super.onAttachedToHierarchy(preferenceManager)
         if (preferenceCount == 0) {
-            listOf(signIn, status, account, checkMode).forEach(::addPreference)
+            listOf(signIn, status, account, checkMode).forEach { row ->
+                // rows line up with the category's own setting, e.g. app:iconSpaceReserved="false"
+                row.isIconSpaceReserved = isIconSpaceReserved
+                addPreference(row)
+            }
         }
         if (!Upside.isInitialized) {
             isVisible = false

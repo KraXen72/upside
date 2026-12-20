@@ -17,6 +17,7 @@
     <string name="upside_not_now">Not now</string>
     <string name="upside_sign_out">Sign out</string>
     <string name="upside_signed_in_as">Signed in as %1$s</string>
+    <string name="upside_signed_out">Not signed in</string>
     <string name="upside_signing_in">Signing in…</string>
     <string name="upside_not_configured">Updates are not set up in this build</string>
     <string name="upside_check_now">Check now</string>

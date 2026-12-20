@@ -114,7 +114,7 @@ public fun UpsideSettingsSection(state: UpsideState, modifier: Modifier = Modifi
         if (!state.isSignedIn) {
             ListItem(
                 headlineContent = {
-                    Text(stringResource(if (state.isSigningIn) R.string.upside_signing_in else R.string.upside_sign_in_banner))
+                    Text(stringResource(if (state.isSigningIn) R.string.upside_signing_in else R.string.upside_signed_out))
                 },
                 trailingContent = {
                     Button(onClick = { Upside.signIn(context) }, enabled = !state.isSigningIn) {
