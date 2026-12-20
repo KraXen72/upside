@@ -92,8 +92,9 @@ internal class GitHub(
         if (status in 300..399) {
             val location = connection.getHeaderField("Location")
                 ?: throw HttpStatusException(status, "redirect without Location")
+            val target = URL(connection.url, location) // Location may be relative
             connection.disconnect()
-            val storage = URL(location).openConnection() as HttpURLConnection
+            val storage = target.openConnection() as HttpURLConnection
             storage.connectTimeout = TIMEOUT_MILLIS
             storage.readTimeout = TIMEOUT_MILLIS
             storage.checkStatus()

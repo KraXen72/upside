@@ -88,7 +88,7 @@ class FakeGitHub : Dispatcher() {
                 if (releaseStatus == 200) json(release()) else MockResponse().setResponseCode(releaseStatus)
             "/repos/$REPO/releases/assets/$MANIFEST_ASSET_ID",
             "/repos/$REPO/releases/assets/$APK_ASSET_ID",
-            -> MockResponse().setResponseCode(302).setHeader("Location", "$baseUrl/storage/${path.substringAfterLast('/')}")
+            -> MockResponse().setResponseCode(302).setHeader("Location", "/storage/${path.substringAfterLast('/')}")
             else -> MockResponse().setResponseCode(404)
         }
     }
