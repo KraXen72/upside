@@ -8,9 +8,10 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
 }
 
-// JitPack passes -Pgroup and -Pversion; these defaults apply to local publishToMavenLocal runs.
+// JitPack may pass -Pgroup and -Pversion; otherwise the group below and the version in
+// gradle.properties apply.
 val upsideGroup = providers.gradleProperty("group").getOrElse("com.github.KraXen72.upside")
-val upsideVersion = providers.gradleProperty("version").getOrElse("0.1.0")
+val upsideVersion = providers.gradleProperty("version").get()
 
 subprojects {
     group = upsideGroup

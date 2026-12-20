@@ -1,0 +1,173 @@
+# Upside
+
+Upside updates Android apps that you share privately through GitHub releases. A friend installs
+the app once and taps "Sign in with GitHub". From then on the app finds new releases, downloads
+them and installs them with at most one tap. The app repositories stay private.
+
+The app works normally without sign-in or internet; it only lacks updates.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant App as App with Upside
+    participant GitHub
+    App->>GitHub: Sign in (Custom Tab, GitHub App)
+    GitHub-->>App: upside://<applicationId>/auth?code=…
+    App->>GitHub: Daily: latest release, update.json
+    App->>GitHub: Wi-Fi: download the APK
+    App->>App: Check SHA-256 and signing certificate
+    App->>App: Notification "Update ready" → install
+```
+
+1. **Sign-in.** The app opens GitHub's authorize page of the "Upside" GitHub App. GitHub sends the
+   user back to `upside://<applicationId>/auth`, and Upside exchanges the code for a token. The
+   token can only read repositories that the user can see and the GitHub App is installed on.
+2. **Check.** Once a day (or when the app opens, or only on "Check now"), Upside reads
+   `update.json` from the repository's latest release.
+3. **Download.** On an unmetered network Upside downloads the APK right away. On a metered network
+   it posts "Update available, tap to download".
+4. **Verify.** The APK must match the SHA-256 in `update.json`, be the same app with the announced
+   version, and be signed with the certificate named in `update.json` and by the installed app.
+5. **Install.** "Update ready, tap to install" starts a `PackageInstaller` session. If the app may
+   not install apps yet, Upside opens the system switch for it and shows "Toggle this switch to get
+   updates for <App>". Android 12 and newer can install later updates without a confirmation.
+
+The GitHub App's client secret ships inside each APK. That is acceptable because the APKs are
+shared privately; anyone with the secret can only start sign-ins for this GitHub App.
+
+## Modules
+
+| Artifact | Use it for |
+| --- | --- |
+| `upside` | Core: sign-in, checks, downloads, install. No UI toolkit dependency. |
+| `upside-compose` | Jetpack Compose UI, themed by the app's `MaterialTheme` |
+| `upside-xml` | View-based UI: preferences and dialogs, themed by the app's Material Components theme |
+
+Both UI artifacts include `upside`. Coordinates on JitPack are
+`com.github.KraXen72.upside:<artifact>:<version>`; versions are the repository's tags.
+
+## One-time setup
+
+1. Create a GitHub organization, move the private app repositories into it, and invite each friend
+   as an outside collaborator with read access. Friends accept the email invitation.
+2. In the organization's settings, create a GitHub App (Developer settings → GitHub Apps → New):
+   - **Callback URL:** `upside://<applicationId>/auth` for each app, for example
+     `upside://io.github.kraxen72.mast/auth`. A GitHub App accepts up to 10 callback URLs.
+   - **Expire user authorization tokens:** on. Upside refreshes tokens.
+   - **Webhook:** off.
+   - **Repository permissions:** Contents → Read-only. Releases need no other permission.
+   - **Where can this app be installed:** only this account.
+3. Install the GitHub App on the organization, for all repositories or the app repositories.
+4. Copy the Client ID and generate a client secret. Each app reads both from a git-ignored file
+   (usually `local.properties`) at build time.
+
+## Checklist: set up auto-update through Upside
+
+Follow these steps in the app repository.
+
+1. **Repository.** In `settings.gradle.kts`, under `dependencyResolutionManagement.repositories`:
+
+   ```kotlin
+   maven("https://jitpack.io") { content { includeGroup("com.github.KraXen72.upside") } }
+   ```
+
+2. **Dependency.** Compose apps add `com.github.KraXen72.upside:upside-compose:<version>`;
+   View-based apps add `com.github.KraXen72.upside:upside-xml:<version>`.
+3. **Credentials.** Read `upside.clientId` and `upside.clientSecret` from `local.properties` into
+   `BuildConfig` fields, escaped as string literals, with an empty default. Do not commit them.
+4. **Init.** In `Application.onCreate`:
+
+   ```kotlin
+   Upside.init(this, UpsideConfig(
+       repo = "my-org/my-app",
+       githubClientId = BuildConfig.UPSIDE_CLIENT_ID,
+       githubClientSecret = BuildConfig.UPSIDE_CLIENT_SECRET,
+       notificationIcon = R.drawable.ic_notification, // monochrome small icon
+   ))
+   ```
+
+5. **Settings entry.**
+   - Compose: `UpsideSettingsSection()` where the app shows settings or About. Put
+     `UpsideSignInBanner()` at the top of the settings screen if the section is further down.
+   - XML: add `<io.github.kraxen72.upside.xml.UpsidePreferenceCategory />` to the preference XML,
+     and `<io.github.kraxen72.upside.xml.UpsideSignInPreference />` at its top. Use
+     `app:iconSpaceReserved="false"` on both when the other preferences do. Alternatively,
+     `<io.github.kraxen72.upside.xml.UpsidePreference />` is one row that opens a separate screen.
+6. **Prompts on the main screen.**
+   - Compose: call `UpsideUpdateHost(snackbarHostState)` inside the main screen and pass the
+     `SnackbarHostState` of its `Scaffold`. Without an argument it draws its own snackbar.
+   - XML: call `UpsideDialogs.attach(this)` in the main activity's `onCreate`.
+7. **Release script.** Copy [`tools/upside_manifest.py`](tools/upside_manifest.py) into the app
+   repository. After building the signed APK, run it and upload `update.json` next to the APK on
+   the same GitHub release:
+
+   ```sh
+   python3 scripts/upside_manifest.py app-release.apk --apk-name my-app-1.2.0.apk \
+       --changelog-file notes.md -o update.json
+   gh release create v1.2.0 my-app-1.2.0.apk update.json --notes-file notes.md
+   ```
+
+   Upside reads the latest published release only, so publish drafts after both uploads finish.
+   The `--apk-name` must equal the APK's asset name on the release.
+8. **Callback URL.** Add `upside://<applicationId>/auth` to the GitHub App.
+9. **Verify.** Build without credentials: the settings say "Updates are not set up in this build".
+   Build with them, sign in, and check that "Check now" reports the latest release.
+
+The library manifest adds the permissions Upside needs (`INTERNET`, `REQUEST_INSTALL_PACKAGES`,
+`UPDATE_PACKAGES_WITHOUT_USER_ACTION`, `ENFORCE_UPDATE_OWNERSHIP`, `POST_NOTIFICATIONS`) and the
+activity that receives `upside://<applicationId>/auth`. After sign-in, Upside asks for the
+notification permission on Android 13 and newer if the app does not have it yet.
+
+## Release manifest (`update.json`)
+
+```json
+{
+  "schema": 1,
+  "applicationId": "io.github.kraxen72.mast",
+  "versionCode": 1010000,
+  "versionName": "1.10.0",
+  "minSdk": 33,
+  "apk": { "name": "mast-1.10.0.apk", "size": 12345678, "sha256": "…" },
+  "signerSha256": "…",
+  "changelog": "markdown"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | Format version; clients reject versions they do not know |
+| `applicationId`, `versionCode`, `versionName`, `minSdk` | From the APK; clients offer the release only when `versionCode` is higher than the installed one and the device runs at least `minSdk` |
+| `apk.name`, `apk.size`, `apk.sha256` | The APK's asset name on the release, its size in bytes and its SHA-256 (lowercase hex) |
+| `signerSha256` | SHA-256 of the signing certificate (lowercase hex; colons are accepted) |
+| `changelog` | Release notes in Markdown; the dialogs show them as plain text |
+
+## Check modes
+
+The user picks one in the settings; the default is set by `UpsideConfig.defaultCheckMode`.
+
+| Mode | Behaviour |
+| --- | --- |
+| Automatically, once a day | One daily WorkManager job that needs a network, with backoff retries |
+| When opening the app | A check when the app comes to the foreground, at most every 12 hours |
+| Only when I tap "Check now" | No automatic checks |
+
+## Development
+
+Requirements: JDK 17 and the Android SDK with platform 36. Android Studio opens the project
+directly; in VS Code, use a Kotlin language server extension.
+
+| Action | Command | What it does |
+| --- | --- | --- |
+| Build | `./gradlew assembleRelease` | Builds the three AARs |
+| Test | `./gradlew test` | Runs the JVM and Robolectric tests, including a local fake GitHub |
+| Run in an app | `./gradlew publishToMavenLocal` | Publishes the current code as version `version` from `gradle.properties` to `~/.m2`; apps that list `mavenLocal()` for the group use it |
+| Release | `scripts/release.sh [minor\|patch\|major]` | Bumps the version, tests, commits, tags, pushes and creates the GitHub release; JitPack then builds the tag |
+
+`scripts/release.sh` prefills the release notes with the commit subjects since the last release
+and opens them in `$EDITOR`. It asks for a final confirmation before pushing. `--yes` skips the
+editor and the confirmation (also when `CI` is set), `-m <notes>` replaces the notes, and
+`--resume` finishes an interrupted push or GitHub release without bumping or rebuilding.
+
+The library builds with AGP 8.9 and Kotlin 2.1 so that apps on those versions can use it. Newer
+apps use it unchanged.
