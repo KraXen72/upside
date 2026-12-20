@@ -51,7 +51,7 @@ class UpsideComposeTest {
     val compose = createComposeRule()
 
     private fun showSettings(state: UpsideState) = compose.setContent {
-        MaterialTheme { UpsideSettingsContent(state) }
+        MaterialTheme { UpsideSettingsSection(state) }
     }
 
     private fun showPrompts(state: UpsideState) = compose.setContent {

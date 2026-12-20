@@ -76,11 +76,12 @@ public fun UpsideSignInBanner(modifier: Modifier = Modifier) {
 public fun UpsideSettingsSection(modifier: Modifier = Modifier) {
     if (!Upside.isInitialized) return
     val state by Upside.state.collectAsState()
-    UpsideSettingsContent(state, modifier)
+    UpsideSettingsSection(state, modifier)
 }
 
+/** [UpsideSettingsSection] for a given [state], for previews and screenshot tests. */
 @Composable
-internal fun UpsideSettingsContent(state: UpsideState, modifier: Modifier = Modifier) {
+public fun UpsideSettingsSection(state: UpsideState, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val itemColors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0f))
 

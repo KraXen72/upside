@@ -132,8 +132,11 @@ internal class Runtime(val context: Context, val config: UpsideConfig) {
     /** Schedules the daily check when it should run and cancels it otherwise. */
     fun reconcileSchedule() {
         val state = updater.state.value
+        // without a client secret nothing was ever scheduled, and WorkManager stays untouched
+        if (!state.isConfigured) return
+
         val workManager = WorkManager.getInstance(context)
-        if (!state.isConfigured || !state.isSignedIn || state.checkMode != CheckMode.AUTOMATIC) {
+        if (!state.isSignedIn || state.checkMode != CheckMode.AUTOMATIC) {
             workManager.cancelUniqueWork(PERIODIC_WORK)
             return
         }
