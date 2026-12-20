@@ -1,0 +1,125 @@
+package io.github.kraxen72.upside
+
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+
+const val REPO = "friends/app"
+const val PACKAGE = "com.example.app"
+val SIGNER = "aa".repeat(32)
+const val MANIFEST_ASSET_ID = 1L
+const val APK_ASSET_ID = 2L
+
+/** Bytes standing in for an APK; [ApkVerifier] is given a fake archive reader in tests. */
+val APK_BYTES: ByteArray = ByteArray(200_000) { (it % 251).toByte() }
+
+fun sha256(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+/** Builds `update.json` documents; defaults describe a valid release of [PACKAGE]. */
+data class ManifestBuilder(
+    val applicationId: String = PACKAGE,
+    val versionCode: Long = 20,
+    val versionName: String = "2.0.0",
+    val minSdk: Int = 28,
+    val apkSize: Long = APK_BYTES.size.toLong(),
+    val apkSha256: String = sha256(APK_BYTES),
+) {
+    val apkName: String get() = "app-$versionName.apk"
+
+    fun build(): UpdateManifest = UpdateManifest(
+        applicationId, versionCode, versionName, minSdk, apkName, apkSize, apkSha256, SIGNER, "## Changes\n- faster",
+    )
+
+    fun json(): String = build().toJson()
+}
+
+/**
+ * A local stand-in for github.com and api.github.com that serves one release.
+ *
+ * Asset downloads redirect to `/storage/...` like GitHub does, so tests can check that the
+ * user's token is not sent to the storage host.
+ */
+class FakeGitHub : Dispatcher() {
+    val server = MockWebServer()
+    val requests = CopyOnWriteArrayList<RecordedRequest>()
+
+    var manifest: ManifestBuilder = ManifestBuilder()
+    var manifestJson: String? = null
+    var apkBytes: ByteArray = APK_BYTES
+    var releaseStatus = 200
+
+    /** Access token the API accepts; requests with another token get 401. */
+    var validAccessToken = "access-1"
+    var issuedAccessToken = "access-1"
+    var refreshAccepted = true
+
+    init {
+        server.dispatcher = this
+        server.start()
+    }
+
+    val baseUrl: String get() = server.url("/").toString().trimEnd('/')
+
+    internal fun client(now: () -> Long = { 0 }) =
+        GitHub("client-id", "client-secret", webBase = baseUrl, apiBase = baseUrl, now = now)
+
+    fun close() = server.shutdown()
+
+    fun requestsTo(path: String) = requests.filter { it.path?.substringBefore('?') == path }
+
+    override fun dispatch(request: RecordedRequest): MockResponse {
+        requests += request
+        val path = request.path.orEmpty().substringBefore('?')
+
+        if (path == "/login/oauth/access_token") return tokenResponse(request)
+        if (path.startsWith("/storage/")) return storageResponse(path)
+        if (request.getHeader("Authorization") != "Bearer $validAccessToken") return MockResponse().setResponseCode(401)
+
+        return when (path) {
+            "/user" -> json(JSONObject().put("login", "friend"))
+            "/repos/$REPO/releases/latest" ->
+                if (releaseStatus == 200) json(release()) else MockResponse().setResponseCode(releaseStatus)
+            "/repos/$REPO/releases/assets/$MANIFEST_ASSET_ID",
+            "/repos/$REPO/releases/assets/$APK_ASSET_ID",
+            -> MockResponse().setResponseCode(302).setHeader("Location", "$baseUrl/storage/${path.substringAfterLast('/')}")
+            else -> MockResponse().setResponseCode(404)
+        }
+    }
+
+    private fun release(): JSONObject {
+        val assets = JSONArray()
+            .put(JSONObject().put("id", MANIFEST_ASSET_ID).put("name", "update.json").put("size", 500))
+            .put(JSONObject().put("id", APK_ASSET_ID).put("name", manifest.apkName).put("size", apkBytes.size))
+        return JSONObject().put("tag_name", "v${manifest.versionName}").put("assets", assets)
+    }
+
+    private fun storageResponse(path: String): MockResponse = when (path.substringAfterLast('/').toLong()) {
+        MANIFEST_ASSET_ID -> MockResponse().setBody(manifestJson ?: manifest.json())
+        APK_ASSET_ID -> MockResponse().setBody(Buffer().write(apkBytes))
+        else -> MockResponse().setResponseCode(404)
+    }
+
+    private fun tokenResponse(request: RecordedRequest): MockResponse {
+        val body = request.body.clone().readUtf8()
+        if ("grant_type=refresh_token" in body && !refreshAccepted) {
+            return json(JSONObject().put("error", "bad_refresh_token"))
+        }
+        validAccessToken = issuedAccessToken
+        return json(
+            JSONObject()
+                .put("access_token", issuedAccessToken)
+                .put("expires_in", 28_800)
+                .put("refresh_token", "refresh-1")
+                .put("refresh_token_expires_in", 15_811_200),
+        )
+    }
+
+    private fun json(value: JSONObject) = MockResponse().setBody(value.toString())
+}

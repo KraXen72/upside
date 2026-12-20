@@ -74,17 +74,19 @@ internal fun UpdatePrompts(state: UpsideState, snackbars: SnackbarHostState) {
     val prompt = manifest != null && !state.isPendingUpdateSkipped &&
         (update is UpdateStatus.Available || update is UpdateStatus.Ready)
 
-    if (prompt && manifest != null && announcedVersion != manifest.versionCode) {
+    // the effect stays in composition while the snackbar shows, so marking the version as
+    // announced does not cancel the snackbar
+    val announce = if (prompt && manifest != null) manifest else null
+    LaunchedEffect(announce?.versionCode) {
+        if (announce == null || announcedVersion == announce.versionCode) return@LaunchedEffect
+        announcedVersion = announce.versionCode
         val message = context.getString(
             if (update is UpdateStatus.Ready) R.string.upside_snackbar_ready else R.string.upside_snackbar_available,
-            manifest.versionName,
+            announce.versionName,
         )
         val action = context.getString(R.string.upside_view)
-        LaunchedEffect(manifest.versionCode) {
-            announcedVersion = manifest.versionCode
-            val result = snackbars.showSnackbar(message, actionLabel = action, duration = SnackbarDuration.Long)
-            if (result == SnackbarResult.ActionPerformed) dialogOpen = true
-        }
+        val result = snackbars.showSnackbar(message, actionLabel = action, duration = SnackbarDuration.Long)
+        if (result == SnackbarResult.ActionPerformed) dialogOpen = true
     }
 
     if (dialogOpen && manifest != null && update is UpdateStatus.WithUpdate) {
