@@ -38,7 +38,6 @@ public class UpsidePreferenceCategory @JvmOverloads constructor(
     private val signIn = Preference(context).apply {
         key = "upside_sign_in"
         title = context.getString(R.string.upside_sign_in)
-        summary = context.getString(R.string.upside_sign_in_banner)
         isPersistent = false
         setOnPreferenceClickListener { Upside.signIn(context); true }
     }
@@ -103,9 +102,7 @@ public class UpsidePreferenceCategory @JvmOverloads constructor(
         val signedIn = state.isConfigured && state.isSignedIn
         signIn.isVisible = state.isConfigured && !state.isSignedIn
         signIn.isEnabled = !state.isSigningIn
-        signIn.summary = context.getString(
-            if (state.isSigningIn) R.string.upside_signing_in else R.string.upside_sign_in_banner,
-        )
+        signIn.summary = if (state.isSigningIn) context.getString(R.string.upside_signing_in) else null
 
         status.title = context.getString(R.string.upside_installed_version, state.installedVersionName)
         status.summary = statusSummary(state)
@@ -125,6 +122,8 @@ public class UpsidePreferenceCategory @JvmOverloads constructor(
         if (state.isSignedIn) {
             lines += UpsideTexts.status(context, state)
             actionLabel(state)?.let { lines += "→ $it" }
+        } else {
+            lines += context.getString(R.string.upside_signed_out)
         }
         state.error?.let { lines += UpsideTexts.error(context, it) }
         return lines.joinToString("\n")

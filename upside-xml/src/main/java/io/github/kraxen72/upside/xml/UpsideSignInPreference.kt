@@ -39,7 +39,7 @@ public class UpsideSignInPreference @JvmOverloads constructor(
             Upside.state.collect { state ->
                 isVisible = state.isConfigured && !state.isSignedIn
                 isEnabled = !state.isSigningIn
-                summary = context.getString(if (state.isSigningIn) R.string.upside_signing_in else R.string.upside_sign_in)
+                summary = if (state.isSigningIn) context.getString(R.string.upside_signing_in) else null
             }
         }
     }
