@@ -5,6 +5,7 @@ plugins {
 
 android {
     namespace = "io.github.kraxen72.upside.compose"
+    resourcePrefix = "upside_"
     buildFeatures { compose = true }
 }
 
