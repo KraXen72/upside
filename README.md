@@ -52,8 +52,8 @@ Both UI artifacts include `upside`. Coordinates on JitPack are
 1. Create a GitHub organization, move the private app repositories into it, and invite each friend
    as an outside collaborator with read access. Friends accept the email invitation.
 2. In the organization's settings, create a GitHub App (Developer settings → GitHub Apps → New):
-   - **Callback URL:** `upside://<applicationId>/auth` for each app, for example
-     `upside://io.github.kraxen72.mast/auth`. A GitHub App accepts up to 10 callback URLs.
+   - **Identifying and authorizing users → Redirect URI:** `upside://<applicationId>/auth` for each app, for example
+     `upside://io.github.kraxen72.mast/auth`. A GitHub App accepts up to 10 redirect URIs.
    - **Expire user authorization tokens:** on. Upside refreshes tokens.
    - **Webhook:** off.
    - **Repository permissions:** Contents → Read-only. Releases need no other permission.
@@ -110,7 +110,7 @@ Follow these steps in the app repository.
 
    Upside reads the latest published release only, so publish drafts after both uploads finish.
    The `--apk-name` must equal the APK's asset name on the release.
-8. **Callback URL.** Add `upside://<applicationId>/auth` to the GitHub App.
+8. **Redirect URI.** Add `upside://<applicationId>/auth` to the GitHub App.
 9. **Verify.** Build without credentials: the settings say "Updates are not set up in this build".
    Build with them, sign in, and check that "Check now" reports the latest release.
 
