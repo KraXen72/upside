@@ -106,7 +106,12 @@ internal class Runtime(val context: Context, val config: UpsideConfig) {
         config = config,
         app = appInfo(context),
         store = store,
-        github = GitHub(config.githubClientId, config.githubClientSecret),
+        github = GitHub(
+            config.githubClientId,
+            config.githubClientSecret,
+            webBase = config.githubUrl.trimEnd('/'),
+            apiBase = config.githubApiUrl.trimEnd('/'),
+        ),
         verifier = ApkVerifier.forContext(context),
         apkDir = File(context.noBackupFilesDir, "upside"),
     )

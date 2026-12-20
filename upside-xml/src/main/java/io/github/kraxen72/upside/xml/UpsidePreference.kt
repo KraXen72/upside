@@ -67,7 +67,8 @@ public class UpsidePreference @JvmOverloads constructor(
 public class UpsidePreferenceFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         val screen = preferenceManager.createPreferenceScreen(requireContext())
-        screen.addPreference(UpsidePreferenceCategory(requireContext()))
+        // the screen's toolbar already says "Updates"
+        screen.addPreference(UpsidePreferenceCategory(requireContext()).apply { title = null })
         preferenceScreen = screen
     }
 }

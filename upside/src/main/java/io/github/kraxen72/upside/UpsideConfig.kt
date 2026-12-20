@@ -19,6 +19,10 @@ public data class UpsideConfig(
     @DrawableRes val notificationIcon: Int,
     /** Check mode until the user picks another one. */
     val defaultCheckMode: CheckMode = CheckMode.AUTOMATIC,
+    /** Web address for sign-in; change it for GitHub Enterprise Server or a local test server. */
+    val githubUrl: String = "https://github.com",
+    /** REST API address that matches [githubUrl]. */
+    val githubApiUrl: String = "https://api.github.com",
 ) {
     init {
         require(repo.count { it == '/' } == 1) { "repo must look like owner/name, was '$repo'" }
