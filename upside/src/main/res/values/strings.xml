@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="upside_channel_name">App updates</string>
+    <string name="upside_notification_available">%1$s %2$s is available</string>
+    <string name="upside_notification_tap_download">Tap to download (%1$s)</string>
+    <string name="upside_notification_ready">%1$s %2$s is ready</string>
+    <string name="upside_notification_tap_install">Tap to install</string>
+    <string name="upside_no_browser">No browser found to sign in with GitHub</string>
+    <string name="upside_install_permission_hint">Toggle this switch to get updates for %1$s</string>
+    <string name="upside_install_failed">Update failed: %1$s</string>
+
+    <string name="upside_title">Updates</string>
+    <string name="upside_sign_in">Sign in with GitHub</string>
+    <string name="upside_sign_in_prompt_title">Get updates</string>
+    <string name="upside_sign_in_prompt">Sign in with GitHub to get updates for %1$s.</string>
+    <string name="upside_sign_in_banner">Sign in with GitHub to get updates</string>
+    <string name="upside_not_now">Not now</string>
+    <string name="upside_sign_out">Sign out</string>
+    <string name="upside_signed_in_as">Signed in as %1$s</string>
+    <string name="upside_signing_in">Signing in…</string>
+    <string name="upside_not_configured">Updates are not set up in this build</string>
+    <string name="upside_check_now">Check now</string>
+    <string name="upside_check_mode">Check for updates</string>
+    <string name="upside_mode_automatic">Automatically, once a day</string>
+    <string name="upside_mode_on_open">When opening the app</string>
+    <string name="upside_mode_never">Only when I tap \"Check now\"</string>
+    <string name="upside_installed_version">Installed: %1$s</string>
+    <string name="upside_status_never_checked">Not checked yet</string>
+    <string name="upside_status_up_to_date">Up to date · checked %1$s</string>
+    <string name="upside_status_checking">Checking for updates…</string>
+    <string name="upside_status_available">Version %1$s is available</string>
+    <string name="upside_status_downloading">Downloading %1$s… %2$d%%</string>
+    <string name="upside_status_ready">Version %1$s is ready to install</string>
+    <string name="upside_status_installing">Installing %1$s…</string>
+    <string name="upside_status_skipped">Version %1$s is skipped</string>
+    <string name="upside_download">Download</string>
+    <string name="upside_install">Install</string>
+    <string name="upside_skip">Skip this version</string>
+    <string name="upside_later">Later</string>
+    <string name="upside_view">View</string>
+    <string name="upside_update_dialog_title">Update to %1$s</string>
+    <string name="upside_snackbar_ready">Update %1$s is ready</string>
+    <string name="upside_snackbar_available">Update %1$s is available</string>
+    <string name="upside_no_changelog">No changelog for this version.</string>
+
+    <string name="upside_error_no_access">No release found in %1$s. If you were invited, accept the invitation on GitHub.</string>
+    <string name="upside_error_session_expired">Your GitHub sign-in expired. Sign in again to get updates.</string>
+    <string name="upside_error_network">Could not reach GitHub</string>
+    <string name="upside_error_invalid_release">The latest release cannot be installed: %1$s</string>
+    <string name="upside_error_incompatible">The latest version needs a newer Android version (API %1$s)</string>
+    <string name="upside_error_sign_in_failed">Sign-in failed: %1$s</string>
+    <string name="upside_error_install_failed">Install failed: %1$s</string>
+</resources>
