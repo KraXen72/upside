@@ -106,3 +106,19 @@ class ApkVerifierTest {
         }
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+class GeneratedManifestTest {
+    /** `tools/upside_manifest.py` output for a real Mast release APK. */
+    private val generated = javaClass.classLoader!!.getResource("generated-update.json")!!.readText()
+
+    @Test
+    fun `reads what the release script writes`() {
+        val manifest = UpdateManifest.parse(generated)
+
+        assertEquals("io.github.kraxen72.mast", manifest.applicationId)
+        assertEquals(1_009_001L, manifest.versionCode)
+        assertEquals(33, manifest.minSdk)
+        assertEquals("525e13920271dc8e0986902005e0223fc7298b30069d66690e6e2af51de666c6", manifest.signerSha256)
+    }
+}

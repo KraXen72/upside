@@ -49,6 +49,17 @@ subprojects {
                 publications.create<MavenPublication>("release") {
                     from(components["release"])
                     artifactId = project.name
+                    pom {
+                        name.set(project.name)
+                        description.set("Updates privately distributed Android apps from GitHub releases")
+                        url.set("https://github.com/KraXen72/upside")
+                        licenses {
+                            license {
+                                name.set("Apache-2.0")
+                                url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
+                            }
+                        }
+                    }
                 }
             }
         }

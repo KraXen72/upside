@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "applicationId": "io.github.kraxen72.mast",
+  "versionCode": 1009001,
+  "versionName": "1.9.1",
+  "minSdk": 33,
+  "apk": {
+    "name": "mast-x.apk",
+    "size": 4125366,
+    "sha256": "bcd9d75d0ea56b1ac9e532f08597ed3c50836fc6c94f3609b7449b2b4c7c5f87"
+  },
+  "signerSha256": "525e13920271dc8e0986902005e0223fc7298b30069d66690e6e2af51de666c6",
+  "changelog": "- test"
+}
