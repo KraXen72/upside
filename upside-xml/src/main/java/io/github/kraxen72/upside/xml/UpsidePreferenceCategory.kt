@@ -63,7 +63,6 @@ public class UpsidePreferenceCategory @JvmOverloads constructor(
         isPersistent = false
         entries = CheckMode.entries.map { UpsideTexts.checkMode(context, it) }.toTypedArray()
         entryValues = CheckMode.entries.map { it.name }.toTypedArray()
-        summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
         setOnPreferenceChangeListener { _, value ->
             Upside.setCheckMode(CheckMode.valueOf(value as String))
             true
@@ -117,6 +116,7 @@ public class UpsidePreferenceCategory @JvmOverloads constructor(
 
         checkMode.isVisible = signedIn
         checkMode.value = state.checkMode.name
+        checkMode.summary = UpsideTexts.checkMode(context, state.checkMode)
     }
 
     private fun statusSummary(state: UpsideState): String {

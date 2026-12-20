@@ -101,10 +101,11 @@ public object Upside {
 /** Everything [Upside] holds after init. */
 internal class Runtime(val context: Context, val config: UpsideConfig) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val store = Store(context)
     val updater = Updater(
         config = config,
         app = appInfo(context),
-        store = Store(context),
+        store = store,
         github = GitHub(config.githubClientId, config.githubClientSecret),
         verifier = ApkVerifier.forContext(context),
         apkDir = File(context.noBackupFilesDir, "upside"),
@@ -129,25 +130,30 @@ internal class Runtime(val context: Context, val config: UpsideConfig) {
         scope.launch { checkAndDownload(background = true) }
     }
 
-    /** Schedules the daily check when it should run and cancels it otherwise. */
+    /**
+     * Schedules the daily check when it should run and cancels it otherwise.
+     *
+     * WorkManager is touched only when that decision changes. App starts stay cheap, and host
+     * tests that never initialize WorkManager keep working while the user is signed out.
+     */
     fun reconcileSchedule() {
         val state = updater.state.value
-        // without a client secret nothing was ever scheduled, and WorkManager stays untouched
-        if (!state.isConfigured) return
+        val wanted = state.isConfigured && state.isSignedIn && state.checkMode == CheckMode.AUTOMATIC
+        if (wanted == store.dailyCheckScheduled) return
 
         val workManager = WorkManager.getInstance(context)
-        if (!state.isSignedIn || state.checkMode != CheckMode.AUTOMATIC) {
+        if (wanted) {
+            val request = PeriodicWorkRequestBuilder<UpdateWorker>(1, TimeUnit.DAYS)
+                .setConstraints(networkConstraint())
+                .setInitialDelay(1, TimeUnit.DAYS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
+                .setInputData(workDataOf(UpdateWorker.ACTION to UpdateWorker.ACTION_CHECK))
+                .build()
+            workManager.enqueueUniquePeriodicWork(PERIODIC_WORK, ExistingPeriodicWorkPolicy.KEEP, request)
+        } else {
             workManager.cancelUniqueWork(PERIODIC_WORK)
-            return
         }
-
-        val request = PeriodicWorkRequestBuilder<UpdateWorker>(1, TimeUnit.DAYS)
-            .setConstraints(networkConstraint())
-            .setInitialDelay(1, TimeUnit.DAYS)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
-            .setInputData(workDataOf(UpdateWorker.ACTION to UpdateWorker.ACTION_CHECK))
-            .build()
-        workManager.enqueueUniquePeriodicWork(PERIODIC_WORK, ExistingPeriodicWorkPolicy.KEEP, request)
+        store.dailyCheckScheduled = wanted
     }
 
     /** Downloads in the background, e.g. after the user taps an "update available" notification. */

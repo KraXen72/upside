@@ -1,0 +1,76 @@
+package io.github.kraxen72.upside
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class ScheduleTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val config = UpsideConfig("friends/app", "client-id", "client-secret", notificationIcon = 0)
+
+    @Before
+    fun setUp() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+    }
+
+    private fun dailyCheckStates(): List<WorkInfo.State> =
+        WorkManager.getInstance(context).getWorkInfosForUniqueWork("upside-check").get().map { it.state }
+
+    private fun signIn() {
+        Store(context).apply {
+            tokens = Tokens("access", 0, null, 0)
+            account = "friend"
+        }
+    }
+
+    @Test
+    fun `schedules the daily check for a signed-in user in automatic mode`() {
+        signIn()
+        val runtime = Runtime(context, config)
+
+        runtime.reconcileSchedule()
+
+        assertEquals(listOf(WorkInfo.State.ENQUEUED), dailyCheckStates())
+    }
+
+    @Test
+    fun `cancels the daily check when the user switches to checking on open`() {
+        signIn()
+        val runtime = Runtime(context, config)
+        runtime.reconcileSchedule()
+
+        runtime.updater.setCheckMode(CheckMode.ON_OPEN)
+        runtime.reconcileSchedule()
+
+        assertEquals(listOf(WorkInfo.State.CANCELLED), dailyCheckStates())
+    }
+
+    @Test
+    fun `cancels the daily check after sign-out`() {
+        signIn()
+        val runtime = Runtime(context, config)
+        runtime.reconcileSchedule()
+
+        runtime.updater.signOut()
+        runtime.reconcileSchedule()
+
+        assertEquals(listOf(WorkInfo.State.CANCELLED), dailyCheckStates())
+    }
+
+    @Test
+    fun `schedules nothing while signed out`() {
+        val runtime = Runtime(context, config)
+
+        runtime.reconcileSchedule()
+
+        assertEquals(emptyList<WorkInfo.State>(), dailyCheckStates())
+    }
+}
