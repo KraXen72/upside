@@ -130,6 +130,13 @@ internal class Runtime(val context: Context, val config: UpsideConfig) {
 
     private fun onAppForeground() {
         val state = updater.state.value
+
+        // an install that ended without a result (e.g. its dialog was closed) must not stay "Installing"
+        val installing = state.update is UpdateStatus.Installing
+        if (installing && context.packageManager.packageInstaller.mySessions.isEmpty()) {
+            updater.setInstalling(false)
+        }
+
         if (!state.isConfigured || !state.isSignedIn || state.checkMode != CheckMode.ON_OPEN) return
         if (System.currentTimeMillis() - updater.lastCheckAttemptMillis < ON_OPEN_INTERVAL_MILLIS) return
         scope.launch { checkAndDownload(background = true) }
