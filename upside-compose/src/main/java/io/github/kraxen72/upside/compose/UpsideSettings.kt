@@ -101,7 +101,7 @@ public fun UpsideSettingsSection(state: UpsideState, modifier: Modifier = Modifi
             supportingContent = {
                 Column {
                     Text(installed)
-                    if (state.isSignedIn) Text(UpsideTexts.status(context, state))
+                    if (state.isSignedIn) UpsideTexts.status(context, state)?.let { Text(it) }
                     state.error?.let { error ->
                         Text(UpsideTexts.error(context, error), color = MaterialTheme.colorScheme.error)
                     }

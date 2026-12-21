@@ -120,7 +120,7 @@ public class UpsidePreferenceCategory @JvmOverloads constructor(
         if (!state.isConfigured) return context.getString(R.string.upside_not_configured)
         val lines = mutableListOf<String>()
         if (state.isSignedIn) {
-            lines += UpsideTexts.status(context, state)
+            UpsideTexts.status(context, state)?.let { lines += it }
             actionLabel(state)?.let { lines += "→ $it" }
         } else {
             lines += context.getString(R.string.upside_signed_out)

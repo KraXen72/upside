@@ -5,13 +5,20 @@ import android.text.format.DateUtils
 
 /** User-facing texts for [UpsideState], shared by the Compose and XML UIs. */
 public object UpsideTexts {
-    /** One line describing the update status, e.g. "Version 1.10.0 is ready to install". */
-    public fun status(context: Context, state: UpsideState, now: Long = System.currentTimeMillis()): String =
+    /**
+     * One line describing the update status, e.g. "Version 1.10.0 is ready to install".
+     *
+     * Null when nothing is known except the last check's failure; show [error] alone then, since
+     * "Not checked yet" or "Up to date" would contradict it.
+     */
+    public fun status(context: Context, state: UpsideState, now: Long = System.currentTimeMillis()): String? =
         when (val update = state.update) {
             UpdateStatus.Checking -> context.getString(R.string.upside_status_checking)
             UpdateStatus.Idle -> {
                 val lastCheck = state.lastCheckMillis
-                if (lastCheck == null) {
+                if (state.error != null) {
+                    null
+                } else if (lastCheck == null) {
                     context.getString(R.string.upside_status_never_checked)
                 } else {
                     val ago = DateUtils.getRelativeTimeSpanString(lastCheck, now, DateUtils.MINUTE_IN_MILLIS)

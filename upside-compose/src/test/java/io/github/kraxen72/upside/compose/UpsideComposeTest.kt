@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import io.github.kraxen72.upside.CheckMode
 import io.github.kraxen72.upside.UpdateManifest
 import io.github.kraxen72.upside.UpdateStatus
+import io.github.kraxen72.upside.UpsideError
 import io.github.kraxen72.upside.UpsideState
 import org.junit.Rule
 import org.junit.Test
@@ -81,6 +82,16 @@ class UpsideComposeTest {
         compose.onNodeWithText("Install").assertIsDisplayed()
         compose.onNodeWithText("Signed in as friend").assertIsDisplayed()
         compose.onNodeWithText("Automatically, once a day").assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings show only the error when the first check failed`() {
+        val error = UpsideError(UpsideError.Kind.INVALID_RELEASE, "release v1.9.1 has no update.json")
+
+        showSettings(SIGNED_IN.copy(error = error))
+
+        compose.onNodeWithText("release v1.9.1 has no update.json", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Not checked yet").assertDoesNotExist()
     }
 
     @Test

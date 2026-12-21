@@ -50,7 +50,7 @@ public class UpsidePreference @JvmOverloads constructor(
                     !state.isConfigured -> context.getString(R.string.upside_not_configured)
                     !state.isSignedIn -> context.getString(R.string.upside_sign_in_banner)
                     state.error != null -> UpsideTexts.error(context, state.error!!)
-                    else -> UpsideTexts.status(context, state)
+                    else -> UpsideTexts.status(context, state).orEmpty()
                 }
             }
         }
