@@ -6,6 +6,31 @@ them and installs them with at most one tap. The app repositories stay private.
 
 The app works normally without sign-in or internet; it only lacks updates.
 
+## Invite a friend
+
+A friend needs read access to the app's private repository; that access is what lets Upside
+see the releases. Each app repository is shared separately.
+
+1. **The friend creates a GitHub account** and tells you the username.
+2. **Invite them with read access.** On the repository, open Settings → Collaborators and teams
+   → Add people, enter the username and pick the **Read** role. Or from a terminal:
+
+   ```sh
+   gh api -X PUT repos/<org>/<repo>/collaborators/<username> -f permission=pull
+   ```
+
+3. **They accept the invitation** from the email GitHub sends, or at
+   `https://github.com/<org>/<repo>/invitations` while signed in.
+4. **They install the app once.** They download the APK from the repository's latest release
+   (`https://github.com/<org>/<repo>/releases/latest`, signed in) and open it. Android asks once
+   to allow the browser or file manager to install apps.
+5. **They sign in.** On first launch the app asks "Sign in with GitHub to get updates". GitHub
+   opens, they tap Authorize, and the app comes back signed in. From then on updates arrive by
+   themselves; installing one takes at most one tap.
+
+To remove someone, delete them under Collaborators and teams. Their app keeps working, but its
+checks then fail with "No release found".
+
 ## How it works
 
 ```mermaid
