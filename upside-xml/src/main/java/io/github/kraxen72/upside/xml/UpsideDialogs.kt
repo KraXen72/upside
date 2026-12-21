@@ -59,6 +59,19 @@ public object UpsideDialogs {
             .setNeutralButton(R.string.upside_skip) { _, _ -> Upside.skip(manifest.versionCode) }
             .setNegativeButton(R.string.upside_later, null)
             .show()
+            .also(::tintButtons)
+
+    /**
+     * Colors the buttons with the theme's accent. Material dialogs use colorPrimary, which some
+     * dark themes (uhabits2's) set to black, leaving black text on a dark dialog.
+     */
+    private fun tintButtons(dialog: AlertDialog) {
+        val accent = android.util.TypedValue()
+        if (!dialog.context.theme.resolveAttribute(androidx.appcompat.R.attr.colorAccent, accent, true)) return
+        val color = if (accent.resourceId != 0) dialog.context.getColor(accent.resourceId) else accent.data
+        listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)
+            .forEach { dialog.getButton(it)?.setTextColor(color) }
+    }
 
     private fun needsSignInPrompt(state: UpsideState) =
         state.isConfigured && !state.isSignedIn && !state.signInPrompted
@@ -71,6 +84,7 @@ public object UpsideDialogs {
             .setNegativeButton(R.string.upside_not_now, null)
             .setOnDismissListener { Upside.markSignInPrompted() }
             .show()
+            .also(::tintButtons)
 
     private fun announce(activity: Activity, state: UpsideState) {
         val update = state.update
