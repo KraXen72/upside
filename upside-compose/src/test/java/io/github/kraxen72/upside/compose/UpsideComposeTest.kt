@@ -85,6 +85,25 @@ class UpsideComposeTest {
     }
 
     @Test
+    fun `settings offer checks without an account when the app does not require sign-in`() {
+        showSettings(SIGNED_IN.copy(account = null, requiresSignIn = false))
+
+        compose.onNodeWithText("Check now").assertIsDisplayed()
+        compose.onNodeWithText("Automatically, once a day").assertIsDisplayed()
+        compose.onNodeWithText("When opening the app").assertIsDisplayed()
+        compose.onNodeWithText("Sign in with GitHub").assertDoesNotExist()
+        compose.onNodeWithText("Not signed in").assertDoesNotExist()
+        compose.onNodeWithText("Sign out").assertDoesNotExist()
+    }
+
+    @Test
+    fun `does not ask to sign in when the app does not require it`() {
+        showPrompts(SIGNED_IN.copy(account = null, signInPrompted = false, requiresSignIn = false))
+
+        compose.onNodeWithText("Get updates").assertDoesNotExist()
+    }
+
+    @Test
     fun `settings show only the error when the first check failed`() {
         val error = UpsideError(UpsideError.Kind.INVALID_RELEASE, "release v1.9.1 has no update.json")
 

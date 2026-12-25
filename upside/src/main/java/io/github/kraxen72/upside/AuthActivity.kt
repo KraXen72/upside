@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -82,7 +81,7 @@ internal class AuthActivity : Activity() {
                 Upside.checkNow()
             }
             if (isDestroyed) return@launch
-            if (signedIn && needsNotificationPermission()) {
+            if (signedIn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !canPostNotifications()) {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
             } else {
                 finish()
@@ -94,10 +93,6 @@ internal class AuthActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         finish()
     }
-
-    private fun needsNotificationPermission(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
 
     private companion object {
         const val KEY_BROWSER_OPENED = "browser_opened"

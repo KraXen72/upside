@@ -37,6 +37,7 @@ import io.github.kraxen72.upside.UpsideTexts
 /**
  * In-app update prompts for the main screen: the one-time sign-in dialog, a snackbar when an
  * update is available or ready, and the update dialog with changelog and "Skip this version".
+ * Apps that do not require sign-in ask for the notification permission once instead.
  *
  * Pass the screen's [snackbarHostState] when it has a `Scaffold`; otherwise the host draws its
  * own snackbar at the bottom of the space it is placed in.
@@ -48,6 +49,8 @@ public fun UpsideUpdateHost(snackbarHostState: SnackbarHostState? = null) {
     val ownSnackbarHost = remember { SnackbarHostState() }
     val snackbars = snackbarHostState ?: ownSnackbarHost
 
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { Upside.askForNotifications(context) }
     UpdatePrompts(state, snackbars)
 
     if (snackbarHostState == null) {
@@ -64,7 +67,7 @@ internal fun UpdatePrompts(state: UpsideState, snackbars: SnackbarHostState) {
     // the snackbar appears once per version and screen, not on every recomposition
     var announcedVersion by rememberSaveable { mutableLongStateOf(0L) }
 
-    if (state.isConfigured && !state.isSignedIn && !state.signInPrompted) {
+    if (state.needsSignIn && !state.signInPrompted) {
         SignInDialog(state.appName)
         return
     }

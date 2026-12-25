@@ -66,6 +66,25 @@ class ScheduleTest {
     }
 
     @Test
+    fun `schedules the daily check without sign-in when the repository is public`() {
+        val runtime = Runtime(context, UpsideConfig("friends/app", notificationIcon = 0, requiresSignIn = false))
+
+        runtime.reconcileSchedule()
+
+        assertEquals(listOf(WorkInfo.State.ENQUEUED), dailyCheckStates())
+    }
+
+    @Test
+    fun `schedules nothing when a private app lacks its credentials`() {
+        signIn()
+        val runtime = Runtime(context, UpsideConfig("friends/app", notificationIcon = 0))
+
+        runtime.reconcileSchedule()
+
+        assertEquals(emptyList<WorkInfo.State>(), dailyCheckStates())
+    }
+
+    @Test
     fun `schedules nothing while signed out`() {
         val runtime = Runtime(context, config)
 

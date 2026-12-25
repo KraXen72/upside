@@ -19,8 +19,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * An "Updates" preference category that fills itself with Upside's settings: sign-in, update
- * status with its next action, account, and check mode. Add it to any preference XML:
+ * An "Updates" preference category that fills itself with Upside's settings: update status with
+ * its next action, check mode, and sign-in and account if the app requires sign-in. Add it to
+ * any preference XML:
  *
  * ```xml
  * <io.github.kraxen72.upside.xml.UpsidePreferenceCategory />
@@ -99,19 +100,18 @@ public class UpsidePreferenceCategory @JvmOverloads constructor(
     }
 
     private fun render(state: UpsideState) {
-        val signedIn = state.isConfigured && state.isSignedIn
-        signIn.isVisible = state.isConfigured && !state.isSignedIn
+        signIn.isVisible = state.needsSignIn
         signIn.isEnabled = !state.isSigningIn
         signIn.summary = if (state.isSigningIn) context.getString(R.string.upside_signing_in) else null
 
         status.title = context.getString(R.string.upside_installed_version, state.installedVersionName)
         status.summary = statusSummary(state)
-        status.isSelectable = signedIn && state.update !is UpdateStatus.Checking
+        status.isSelectable = state.canCheck && state.update !is UpdateStatus.Checking
 
-        account.isVisible = signedIn
+        account.isVisible = state.canCheck && state.requiresSignIn
         account.title = context.getString(R.string.upside_signed_in_as, state.account.orEmpty())
 
-        checkMode.isVisible = signedIn
+        checkMode.isVisible = state.canCheck
         checkMode.value = state.checkMode.name
         checkMode.summary = UpsideTexts.checkMode(context, state.checkMode)
     }
@@ -119,7 +119,7 @@ public class UpsidePreferenceCategory @JvmOverloads constructor(
     private fun statusSummary(state: UpsideState): String {
         if (!state.isConfigured) return context.getString(R.string.upside_not_configured)
         val lines = mutableListOf<String>()
-        if (state.isSignedIn) {
+        if (state.canCheck) {
             UpsideTexts.status(context, state)?.let { lines += it }
             actionLabel(state)?.let { lines += "→ $it" }
         } else {

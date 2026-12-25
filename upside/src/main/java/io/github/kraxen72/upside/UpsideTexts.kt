@@ -43,6 +43,7 @@ public object UpsideTexts {
         val detail = error.detail.orEmpty()
         return when (error.kind) {
             UpsideError.Kind.NO_ACCESS -> context.getString(R.string.upside_error_no_access, detail)
+            UpsideError.Kind.NO_RELEASE -> context.getString(R.string.upside_error_no_release, detail)
             UpsideError.Kind.SESSION_EXPIRED -> context.getString(R.string.upside_error_session_expired)
             UpsideError.Kind.NETWORK -> context.getString(R.string.upside_error_network)
             UpsideError.Kind.INVALID_RELEASE -> context.getString(R.string.upside_error_invalid_release, detail)

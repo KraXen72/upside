@@ -5,16 +5,19 @@ import androidx.annotation.DrawableRes
 /**
  * Settings the host app passes to [Upside.init].
  *
- * Leave [githubClientSecret] empty in builds without the secret (forks, CI); Upside then reports
+ * Apps in a public repository set [requiresSignIn] to false and need no GitHub App credentials.
+ *
+ * Apps in a private repository pass the credentials of a GitHub App. Leave [githubClientSecret]
+ * empty in builds without the secret (forks, CI); Upside then reports
  * [UpsideState.isConfigured] = false and the UI shows that updates are unavailable.
  */
 public data class UpsideConfig(
     /** GitHub repository that publishes releases, as `owner/name`. */
     val repo: String,
-    /** Client ID of the GitHub App users sign in to. */
-    val githubClientId: String,
+    /** Client ID of the GitHub App users sign in to. Unused when [requiresSignIn] is false. */
+    val githubClientId: String = "",
     /** Client secret of the same GitHub App. */
-    val githubClientSecret: String,
+    val githubClientSecret: String = "",
     /** Small icon for update notifications; must be a monochrome drawable. */
     @DrawableRes val notificationIcon: Int,
     /** Check mode until the user picks another one. */
@@ -23,13 +26,15 @@ public data class UpsideConfig(
     val githubUrl: String = "https://github.com",
     /** REST API address that matches [githubUrl]. */
     val githubApiUrl: String = "https://api.github.com",
+    /** Set to false when [repo] is public; everyone then gets updates without a GitHub account. */
+    val requiresSignIn: Boolean = true,
 ) {
     init {
         require(repo.count { it == '/' } == 1) { "repo must look like owner/name, was '$repo'" }
     }
 
     internal val isConfigured: Boolean
-        get() = githubClientId.isNotBlank() && githubClientSecret.isNotBlank()
+        get() = !requiresSignIn || (githubClientId.isNotBlank() && githubClientSecret.isNotBlank())
 }
 
 /** When Upside looks for new releases. "Check now" works in every mode. */

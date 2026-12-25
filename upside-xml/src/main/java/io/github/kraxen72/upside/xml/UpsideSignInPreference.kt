@@ -14,7 +14,8 @@ import kotlinx.coroutines.launch
 
 /**
  * "Sign in with GitHub to get updates" row for the top of the app's settings. It hides itself
- * once the user is signed in, and when the build has no GitHub secret.
+ * once the user is signed in, when the build has no GitHub secret, and when the app does not
+ * require sign-in.
  */
 public class UpsideSignInPreference @JvmOverloads constructor(
     context: Context,
@@ -37,7 +38,7 @@ public class UpsideSignInPreference @JvmOverloads constructor(
         scope = newScope
         newScope.launch {
             Upside.state.collect { state ->
-                isVisible = state.isConfigured && !state.isSignedIn
+                isVisible = state.needsSignIn
                 isEnabled = !state.isSigningIn
                 summary = if (state.isSigningIn) context.getString(R.string.upside_signing_in) else null
             }
