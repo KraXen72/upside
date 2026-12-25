@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
+import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -166,15 +167,20 @@ internal class Runtime(val context: Context, val config: UpsideConfig) {
     /**
      * Schedules the daily check when it should run and cancels it otherwise.
      *
-     * WorkManager is touched only when that decision changes. App starts stay cheap, and host
-     * tests that never initialize WorkManager keep working while the user is signed out.
+     * WorkManager is touched only when that decision changes, so app starts stay cheap. Without
+     * WorkManager, as in host tests that never initialize it, the next app start tries again.
      */
     fun reconcileSchedule() {
         val state = updater.state.value
         val wanted = state.canCheck && state.checkMode == CheckMode.AUTOMATIC
         if (wanted == store.dailyCheckScheduled) return
 
-        val workManager = WorkManager.getInstance(context)
+        val workManager = try {
+            WorkManager.getInstance(context)
+        } catch (e: IllegalStateException) {
+            Log.e("Upside", "The daily update check needs WorkManager, which this app did not initialize", e)
+            return
+        }
         if (wanted) {
             val request = PeriodicWorkRequestBuilder<UpdateWorker>(1, TimeUnit.DAYS)
                 .setConstraints(networkConstraint())
