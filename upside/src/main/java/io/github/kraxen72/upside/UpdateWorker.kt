@@ -1,6 +1,7 @@
 package io.github.kraxen72.upside
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -12,7 +13,6 @@ import android.os.Build
 import android.text.format.Formatter
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 
@@ -45,6 +45,11 @@ internal class DownloadReceiver : BroadcastReceiver() {
         Upside.requireRuntime.enqueueDownload()
     }
 }
+
+/** False when Android 13 or newer has not granted the notification permission. */
+internal fun Context.canPostNotifications(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
 /** Posts Upside's notifications with the host app's icon. */
 internal class Notifier(private val context: Context, private val config: UpsideConfig) {
@@ -86,11 +91,9 @@ internal class Notifier(private val context: Context, private val config: Upside
 
     fun cancel() = NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
 
+    @SuppressLint("MissingPermission") // lint does not look inside canPostNotifications
     private fun show(title: String, text: String, tap: PendingIntent) {
-        val permitted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!permitted) return
+        if (!context.canPostNotifications()) return
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(config.notificationIcon)

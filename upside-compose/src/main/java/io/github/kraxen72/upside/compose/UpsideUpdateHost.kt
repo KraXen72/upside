@@ -37,6 +37,7 @@ import io.github.kraxen72.upside.UpsideTexts
 /**
  * In-app update prompts for the main screen: the one-time sign-in dialog, a snackbar when an
  * update is available or ready, and the update dialog with changelog and "Skip this version".
+ * Apps that do not require sign-in ask for the notification permission once instead.
  *
  * Pass the screen's [snackbarHostState] when it has a `Scaffold`; otherwise the host draws its
  * own snackbar at the bottom of the space it is placed in.
@@ -48,6 +49,8 @@ public fun UpsideUpdateHost(snackbarHostState: SnackbarHostState? = null) {
     val ownSnackbarHost = remember { SnackbarHostState() }
     val snackbars = snackbarHostState ?: ownSnackbarHost
 
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { Upside.askForNotifications(context) }
     UpdatePrompts(state, snackbars)
 
     if (snackbarHostState == null) {
@@ -61,10 +64,10 @@ public fun UpsideUpdateHost(snackbarHostState: SnackbarHostState? = null) {
 internal fun UpdatePrompts(state: UpsideState, snackbars: SnackbarHostState) {
     val context = LocalContext.current
     var dialogOpen by rememberSaveable { mutableStateOf(false) }
-    // the snackbar appears once per version and screen, not on every recomposition
+    // the snackbar appears once per version and screen, and again when a download has finished
     var announcedVersion by rememberSaveable { mutableLongStateOf(0L) }
 
-    if (state.isConfigured && !state.isSignedIn && !state.signInPrompted) {
+    if (state.needsSignIn && !state.signInPrompted) {
         SignInDialog(state.appName)
         return
     }
@@ -78,6 +81,8 @@ internal fun UpdatePrompts(state: UpsideState, snackbars: SnackbarHostState) {
     // announced does not cancel the snackbar
     val announce = if (prompt && manifest != null) manifest else null
     LaunchedEffect(announce?.versionCode) {
+        // a check reports the update as available for a moment before its download starts
+        if (update is UpdateStatus.Downloading) announcedVersion = 0
         if (announce == null || announcedVersion == announce.versionCode) return@LaunchedEffect
         announcedVersion = announce.versionCode
         val message = context.getString(

@@ -15,6 +15,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.File
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlin.coroutines.coroutineContext
@@ -119,6 +121,18 @@ internal class Updater(
         mutableState.update { it.copy(signInPrompted = true) }
     }
 
+    /**
+     * True when Upside should ask for the notification permission now; marks it asked.
+     *
+     * Only the daily check needs notifications, and apps with sign-in ask after signing in.
+     */
+    fun claimNotificationPrompt(): Boolean {
+        val state = state.value
+        if (state.requiresSignIn || state.checkMode != CheckMode.AUTOMATIC || store.notificationsPrompted) return false
+        store.notificationsPrompted = true
+        return true
+    }
+
     /** True when the update was already announced in a notification; marks it announced. */
     fun claimNotification(versionCode: Long, ready: Boolean): Boolean {
         // ready notifications use a separate marker (negative) so "available" does not suppress them
@@ -150,13 +164,8 @@ internal class Updater(
     }
 
     private fun findUpdate() {
-        val release = withToken { token -> github.latestRelease(config.repo, token) }
-        val manifestAsset = release.assets.firstOrNull { it.name == MANIFEST_NAME }
-            ?: throw InvalidReleaseException("release ${release.tag} has no $MANIFEST_NAME")
-        val manifestJson = withToken { token ->
-            github.openAsset(config.repo, manifestAsset.id, token).inputStream.use { it.readBytes().decodeToString() }
-        }
-        val manifest = UpdateManifest.parse(manifestJson)
+        val release = if (config.requiresSignIn) latestPrivateRelease() else latestPublicRelease()
+        val manifest = UpdateManifest.parse(release.manifestJson)
         if (manifest.applicationId != app.packageName) {
             throw InvalidReleaseException("$MANIFEST_NAME is for ${manifest.applicationId}, not ${app.packageName}")
         }
@@ -173,15 +182,49 @@ internal class Updater(
             throw IncompatibleException(manifest.minSdk)
         }
 
-        val apkAsset = release.assets.firstOrNull { it.name == manifest.apkName }
-            ?: throw InvalidReleaseException("release ${release.tag} has no ${manifest.apkName}")
-        if (apkAsset.size != manifest.apkSize) {
-            throw InvalidReleaseException("${manifest.apkName} has ${apkAsset.size} bytes, $MANIFEST_NAME says ${manifest.apkSize}")
-        }
-
+        val apk = release.findApk(manifest)
         if (store.pending?.manifest != manifest) clearPending()
-        store.pending = PendingUpdate(manifest, apkAsset.id)
+        store.pending = PendingUpdate(manifest, apk)
     }
+
+    /** The latest release's `update.json`, and how to find the APK it describes. */
+    private class LatestRelease(val manifestJson: String, val findApk: (UpdateManifest) -> ApkSource)
+
+    private fun latestPrivateRelease(): LatestRelease {
+        val release = withToken { token -> github.latestRelease(config.repo, token) }
+        val manifestAsset = release.assets.firstOrNull { it.name == MANIFEST_NAME }
+            ?: throw InvalidReleaseException("release ${release.tag} has no $MANIFEST_NAME")
+        val manifestJson = withToken { token -> github.openAsset(config.repo, manifestAsset.id, token).readText() }
+
+        return LatestRelease(manifestJson) { manifest ->
+            val apkAsset = release.assets.firstOrNull { it.name == manifest.apkName }
+                ?: throw InvalidReleaseException("release ${release.tag} has no ${manifest.apkName}")
+            if (apkAsset.size != manifest.apkSize) {
+                throw InvalidReleaseException("${manifest.apkName} has ${apkAsset.size} bytes, $MANIFEST_NAME says ${manifest.apkSize}")
+            }
+            ApkSource.PrivateAsset(apkAsset.id)
+        }
+    }
+
+    private fun latestPublicRelease(): LatestRelease {
+        val manifestUrl = github.latestPublicAssetUrl(config.repo, MANIFEST_NAME)
+        val manifestJson = openPublicAsset(manifestUrl).readText()
+
+        return LatestRelease(manifestJson) { manifest ->
+            // the release's assets share one address, up to the file name
+            ApkSource.PublicUrl(URL(manifestUrl, Uri.encode(manifest.apkName)).toString())
+        }
+    }
+
+    private fun openPublicAsset(url: URL): HttpURLConnection = try {
+        github.openPublicAsset(url)
+    } catch (e: HttpStatusException) {
+        if (e.status != 404) throw e
+        val (tag, assetName) = url.path.split('/').takeLast(2).map(Uri::decode)
+        throw InvalidReleaseException("release $tag has no $assetName")
+    }
+
+    private fun HttpURLConnection.readText(): String = inputStream.use { it.readBytes().decodeToString() }
 
     // ---- download ------------------------------------------------------------------------------
 
@@ -219,7 +262,10 @@ internal class Updater(
         var written = 0L
         var reportedPercent = -1
 
-        val connection = withToken { token -> github.openAsset(config.repo, pending.apkAssetId, token) }
+        val connection = when (val apk = pending.apk) {
+            is ApkSource.PrivateAsset -> withToken { token -> github.openAsset(config.repo, apk.id, token) }
+            is ApkSource.PublicUrl -> openPublicAsset(URL(apk.url))
+        }
         connection.inputStream.use { input ->
             target.outputStream().use { output ->
                 val buffer = ByteArray(64 * 1024)
@@ -288,6 +334,7 @@ internal class Updater(
             skippedVersionCode = store.skippedVersionCode,
             update = statusFromStore(),
             error = null,
+            requiresSignIn = config.requiresSignIn,
         )
     }
 
@@ -303,12 +350,15 @@ internal class Updater(
 
     private fun apkFile(manifest: UpdateManifest) = File(apkDir, "${manifest.versionCode}.apk")
 
+    private val releaseNotFound: UpsideError.Kind
+        get() = if (config.requiresSignIn) UpsideError.Kind.NO_ACCESS else UpsideError.Kind.NO_RELEASE
+
     private fun fail(e: Exception): UpsideError {
         val error = when (e) {
             is SessionExpiredException -> UpsideError(UpsideError.Kind.SESSION_EXPIRED)
             is IncompatibleException -> UpsideError(UpsideError.Kind.INCOMPATIBLE, e.minSdk.toString())
             is HttpStatusException ->
-                if (e.status == 404) UpsideError(UpsideError.Kind.NO_ACCESS, config.repo)
+                if (e.status == 404) UpsideError(releaseNotFound, config.repo)
                 else UpsideError(UpsideError.Kind.NETWORK, e.message)
             is InvalidReleaseException, is InvalidManifestException, is JSONException ->
                 UpsideError(UpsideError.Kind.INVALID_RELEASE, e.message)

@@ -1,10 +1,15 @@
 package io.github.kraxen72.upside
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.os.Build
+import android.util.Log
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -96,6 +101,24 @@ public object Upside {
     public fun markSignInPrompted() {
         requireRuntime.updater.markSignInPrompted()
     }
+
+    /**
+     * Asks once for the notification permission, so that the daily check can announce updates.
+     *
+     * Does nothing in apps that require sign-in; those ask after signing in. `UpsideUpdateHost`
+     * and `UpsideDialogs.attach` call this for the main screen. [context] must belong to an activity.
+     */
+    public fun askForNotifications(context: Context) {
+        val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>()
+            .firstOrNull() ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || activity.canPostNotifications()) return
+        if (!requireRuntime.updater.claimNotificationPrompt()) return
+        activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_REQUEST_CODE)
+    }
+
+    // the host activity also receives the result, so the code should not match one of its own
+    private const val NOTIFICATION_REQUEST_CODE = 0x5570
 }
 
 /** Everything [Upside] holds after init. */
@@ -137,7 +160,7 @@ internal class Runtime(val context: Context, val config: UpsideConfig) {
             updater.setInstalling(false)
         }
 
-        if (!state.isConfigured || !state.isSignedIn || state.checkMode != CheckMode.ON_OPEN) return
+        if (!state.canCheck || state.checkMode != CheckMode.ON_OPEN) return
         if (System.currentTimeMillis() - updater.lastCheckAttemptMillis < ON_OPEN_INTERVAL_MILLIS) return
         scope.launch { checkAndDownload(background = true) }
     }
@@ -145,15 +168,20 @@ internal class Runtime(val context: Context, val config: UpsideConfig) {
     /**
      * Schedules the daily check when it should run and cancels it otherwise.
      *
-     * WorkManager is touched only when that decision changes. App starts stay cheap, and host
-     * tests that never initialize WorkManager keep working while the user is signed out.
+     * WorkManager is touched only when that decision changes, so app starts stay cheap. Without
+     * WorkManager, as in host tests that never initialize it, the next app start tries again.
      */
     fun reconcileSchedule() {
         val state = updater.state.value
-        val wanted = state.isConfigured && state.isSignedIn && state.checkMode == CheckMode.AUTOMATIC
+        val wanted = state.canCheck && state.checkMode == CheckMode.AUTOMATIC
         if (wanted == store.dailyCheckScheduled) return
 
-        val workManager = WorkManager.getInstance(context)
+        val workManager = try {
+            WorkManager.getInstance(context)
+        } catch (e: IllegalStateException) {
+            Log.e("Upside", "The daily update check needs WorkManager, which this app did not initialize", e)
+            return
+        }
         if (wanted) {
             val request = PeriodicWorkRequestBuilder<UpdateWorker>(1, TimeUnit.DAYS)
                 .setConstraints(networkConstraint())
@@ -235,7 +263,7 @@ internal class Runtime(val context: Context, val config: UpsideConfig) {
                 packageName = context.packageName,
                 appName = context.applicationInfo.loadLabel(context.packageManager).toString(),
                 versionName = packageInfo.versionName.orEmpty(),
-                versionCode = packageInfo.longVersionCode,
+                versionCode = PackageInfoCompat.getLongVersionCode(packageInfo),
             )
         }
     }

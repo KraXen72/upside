@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
+import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
 import java.io.File
 import java.security.MessageDigest
 
@@ -48,19 +50,26 @@ internal class ApkVerifier(
             val packageManager = context.packageManager
             return ApkVerifier(
                 readArchive = { file ->
-                    packageManager.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNING_CERTIFICATES)
-                        ?.toIdentity()
+                    packageManager.getPackageArchiveInfo(file.path, signerFlag)?.toIdentity()
                 },
                 installed = {
-                    packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-                        .toIdentity()
+                    packageManager.getPackageInfo(context.packageName, signerFlag).toIdentity()
                 },
             )
         }
 
+        /** Makes Android include the signing certificates in a [PackageInfo]; Android 9 renamed it. */
+        @Suppress("DEPRECATION")
+        private val signerFlag: Int
+            get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES
+            else PackageManager.GET_SIGNATURES
+
         private fun PackageInfo.toIdentity(): PackageIdentity {
-            val signers: Array<Signature> = signingInfo?.apkContentsSigners ?: emptyArray()
-            return PackageIdentity(packageName, longVersionCode, signers.map { sha256Hex(it.toByteArray()) }.toSet())
+            @Suppress("DEPRECATION")
+            val signers: Array<Signature>? =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) signingInfo?.apkContentsSigners else signatures
+            val digests = signers.orEmpty().map { sha256Hex(it.toByteArray()) }.toSet()
+            return PackageIdentity(packageName, PackageInfoCompat.getLongVersionCode(this), digests)
         }
 
         fun sha256Hex(bytes: ByteArray): String =

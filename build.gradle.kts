@@ -26,7 +26,7 @@ subprojects {
         extensions.configure<LibraryExtension> {
             compileSdk = 36
             defaultConfig {
-                minSdk = 28
+                minSdk = 26
                 consumerProguardFiles("consumer-rules.pro")
             }
             compileOptions {
@@ -53,7 +53,7 @@ subprojects {
                     artifactId = project.name
                     pom {
                         name.set(project.name)
-                        description.set("Updates privately distributed Android apps from GitHub releases")
+                        description.set("Updates Android apps from GitHub releases")
                         url.set("https://github.com/KraXen72/upside")
                         licenses {
                             license {

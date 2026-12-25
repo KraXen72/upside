@@ -45,6 +45,7 @@
     <string name="upside_no_changelog">No changelog for this version.</string>
 
     <string name="upside_error_no_access">No release found in %1$s. If you were invited, accept the invitation on GitHub.</string>
+    <string name="upside_error_no_release">No release found in %1$s</string>
     <string name="upside_error_session_expired">Your GitHub sign-in expired. Sign in again to get updates.</string>
     <string name="upside_error_network">Could not reach GitHub</string>
     <string name="upside_error_invalid_release">The latest release can\'t be installed automatically: %1$s</string>

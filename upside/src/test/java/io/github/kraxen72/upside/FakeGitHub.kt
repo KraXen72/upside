@@ -44,7 +44,7 @@ data class ManifestBuilder(
  * A local stand-in for github.com and api.github.com that serves one release.
  *
  * Asset downloads redirect to `/storage/...` like GitHub does, so tests can check that the
- * user's token is not sent to the storage host.
+ * user's token is not sent to the storage host. The repository is private unless [isPublic].
  */
 class FakeGitHub : Dispatcher() {
     val server = MockWebServer()
@@ -54,6 +54,13 @@ class FakeGitHub : Dispatcher() {
     var manifestJson: String? = null
     var apkBytes: ByteArray = APK_BYTES
     var releaseStatus = 200
+
+    /** Serves the release's public download links, which need no token. */
+    var isPublic = false
+    var hasManifestAsset = true
+
+    /** Former `owner/name` of the repository; GitHub redirects it to [REPO]. */
+    var formerRepo: String? = null
 
     /** Access token the API accepts; requests with another token get 401. */
     var validAccessToken = "access-1"
@@ -80,6 +87,7 @@ class FakeGitHub : Dispatcher() {
 
         if (path == "/login/oauth/access_token") return tokenResponse(request)
         if (path.startsWith("/storage/")) return storageResponse(path)
+        if (isPublic) publicResponse(path)?.let { return it }
         if (request.getHeader("Authorization") != "Bearer $validAccessToken") return MockResponse().setResponseCode(401)
 
         return when (path) {
@@ -92,6 +100,28 @@ class FakeGitHub : Dispatcher() {
             else -> MockResponse().setResponseCode(404)
         }
     }
+
+    /** Answers github.com's download links like GitHub does; null for other paths. */
+    private fun publicResponse(path: String): MockResponse? {
+        val former = formerRepo
+        if (former != null && path.startsWith("/$former/")) return redirect(path.replaceFirst(former, REPO))
+
+        val latest = "/$REPO/releases/latest/download/"
+        if (path.startsWith(latest)) {
+            if (releaseStatus != 200) return MockResponse().setResponseCode(releaseStatus)
+            return redirect("/$REPO/releases/download/v${manifest.versionName}/${path.removePrefix(latest)}")
+        }
+
+        if (!path.startsWith("/$REPO/releases/download/")) return null
+        val assetName = path.substringAfterLast('/')
+        return when {
+            assetName == "update.json" && hasManifestAsset -> redirect("/storage/$MANIFEST_ASSET_ID")
+            assetName.endsWith(".apk") -> redirect("/storage/$APK_ASSET_ID")
+            else -> MockResponse().setResponseCode(404)
+        }
+    }
+
+    private fun redirect(location: String) = MockResponse().setResponseCode(302).setHeader("Location", location)
 
     private fun release(): JSONObject {
         val assets = JSONArray()

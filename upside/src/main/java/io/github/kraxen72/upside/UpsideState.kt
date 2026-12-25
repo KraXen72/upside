@@ -5,7 +5,7 @@ public data class UpsideState(
     val appName: String,
     val installedVersionName: String,
     val installedVersionCode: Long,
-    /** False when the build has no GitHub client secret; sign-in is then impossible. */
+    /** False when the app requires sign-in and the build has no GitHub client secret. */
     val isConfigured: Boolean,
     /** GitHub login of the signed-in user, or null when signed out. */
     val account: String?,
@@ -19,8 +19,16 @@ public data class UpsideState(
     val update: UpdateStatus,
     /** Failure of the most recent operation; cleared when the next one succeeds. */
     val error: UpsideError?,
+    /** False for apps in a public repository, see [UpsideConfig.requiresSignIn]. */
+    val requiresSignIn: Boolean = true,
 ) {
     val isSignedIn: Boolean get() = account != null
+
+    /** True when the user has to sign in before Upside can look for updates. */
+    val needsSignIn: Boolean get() = isConfigured && requiresSignIn && !isSignedIn
+
+    /** True when Upside can look for updates now. */
+    val canCheck: Boolean get() = isConfigured && !needsSignIn
 
     /** The newer release Upside knows about, whatever its download state. */
     val pendingUpdate: UpdateManifest? get() = (update as? UpdateStatus.WithUpdate)?.manifest
@@ -59,6 +67,9 @@ public data class UpsideError(val kind: Kind, val detail: String? = null) {
     public enum class Kind {
         /** GitHub returned 404: no release yet, or the user has not accepted the repo invitation. */
         NO_ACCESS,
+
+        /** The app's public repository does not exist or has no release yet. */
+        NO_RELEASE,
 
         /** The sign-in expired and could not be refreshed; the user was signed out. */
         SESSION_EXPIRED,

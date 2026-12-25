@@ -23,10 +23,14 @@ import kotlinx.coroutines.launch
  *
  * Call [attach] in the main activity's `onCreate`. While the activity is started it shows the
  * one-time sign-in dialog and a snackbar when an update is available or ready; the snackbar's
- * "View" action opens [showUpdateDialog].
+ * "View" action opens [showUpdateDialog]. Apps that do not require sign-in ask for the
+ * notification permission once instead of showing the sign-in dialog.
  */
 public object UpsideDialogs {
-    /** Version whose snackbar was shown in this process, so it appears once per release. */
+    /**
+     * Version whose snackbar was shown in this process, so it appears once per release, and again
+     * when a download has finished.
+     */
     private var announcedVersion = 0L
 
     public fun attach(activity: ComponentActivity) {
@@ -35,6 +39,7 @@ public object UpsideDialogs {
 
         activity.lifecycleScope.launch {
             activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Upside.askForNotifications(activity)
                 Upside.state.collect { state ->
                     if (needsSignInPrompt(state)) {
                         if (signInDialog == null) signInDialog = showSignInDialog(activity, state.appName)
@@ -74,7 +79,7 @@ public object UpsideDialogs {
     }
 
     private fun needsSignInPrompt(state: UpsideState) =
-        state.isConfigured && !state.isSignedIn && !state.signInPrompted
+        state.needsSignIn && !state.signInPrompted
 
     private fun showSignInDialog(activity: Activity, appName: String): AlertDialog =
         MaterialAlertDialogBuilder(activity)
@@ -86,8 +91,10 @@ public object UpsideDialogs {
             .show()
             .also(::tintButtons)
 
-    private fun announce(activity: Activity, state: UpsideState) {
+    internal fun announce(activity: Activity, state: UpsideState) {
         val update = state.update
+        // a check reports the update as available for a moment before its download starts
+        if (update is UpdateStatus.Downloading) announcedVersion = 0
         val manifest = state.pendingUpdate ?: return
         if (state.isPendingUpdateSkipped || manifest.versionCode == announcedVersion) return
         val ready = update is UpdateStatus.Ready

@@ -35,13 +35,14 @@ import io.github.kraxen72.upside.UpsideTexts
 
 /**
  * Banner asking the user to sign in. Place it at the top of the app's settings; it shows
- * nothing once the user is signed in or when the build has no GitHub secret.
+ * nothing once the user is signed in, when the build has no GitHub secret, or when the app
+ * does not require sign-in.
  */
 @Composable
 public fun UpsideSignInBanner(modifier: Modifier = Modifier) {
     if (!Upside.isInitialized) return
     val state by Upside.state.collectAsState()
-    if (!state.isConfigured || state.isSignedIn) return
+    if (!state.needsSignIn) return
 
     val context = LocalContext.current
     Card(
@@ -70,7 +71,7 @@ public fun UpsideSignInBanner(modifier: Modifier = Modifier) {
 
 /**
  * The app's "Updates" settings: installed version, update status with the next action,
- * GitHub account, and check mode. Colors and type come from the host's [MaterialTheme].
+ * GitHub account if the app requires sign-in, and check mode. Colors and type come from the host's [MaterialTheme].
  */
 @Composable
 public fun UpsideSettingsSection(modifier: Modifier = Modifier) {
@@ -101,7 +102,7 @@ public fun UpsideSettingsSection(state: UpsideState, modifier: Modifier = Modifi
             supportingContent = {
                 Column {
                     Text(installed)
-                    if (state.isSignedIn) UpsideTexts.status(context, state)?.let { Text(it) }
+                    if (state.canCheck) UpsideTexts.status(context, state)?.let { Text(it) }
                     state.error?.let { error ->
                         Text(UpsideTexts.error(context, error), color = MaterialTheme.colorScheme.error)
                     }
@@ -111,7 +112,7 @@ public fun UpsideSettingsSection(state: UpsideState, modifier: Modifier = Modifi
             colors = itemColors,
         )
 
-        if (!state.isSignedIn) {
+        if (state.needsSignIn) {
             ListItem(
                 headlineContent = {
                     Text(stringResource(if (state.isSigningIn) R.string.upside_signing_in else R.string.upside_signed_out))
@@ -126,13 +127,15 @@ public fun UpsideSettingsSection(state: UpsideState, modifier: Modifier = Modifi
             return@Column
         }
 
-        ListItem(
-            headlineContent = { Text(stringResource(R.string.upside_signed_in_as, state.account.orEmpty())) },
-            trailingContent = {
-                TextButton(onClick = { Upside.signOut() }) { Text(stringResource(R.string.upside_sign_out)) }
-            },
-            colors = itemColors,
-        )
+        if (state.requiresSignIn) {
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.upside_signed_in_as, state.account.orEmpty())) },
+                trailingContent = {
+                    TextButton(onClick = { Upside.signOut() }) { Text(stringResource(R.string.upside_sign_out)) }
+                },
+                colors = itemColors,
+            )
+        }
 
         Text(
             text = stringResource(R.string.upside_check_mode),
@@ -151,7 +154,7 @@ public fun UpsideSettingsSection(state: UpsideState, modifier: Modifier = Modifi
 /** The one button that moves the update forward from its current state. */
 @Composable
 private fun UpdateAction(state: UpsideState) {
-    if (!state.isSignedIn) return
+    if (!state.canCheck) return
     val context = LocalContext.current
     when (state.update) {
         is UpdateStatus.Available -> FilledTonalButton(onClick = { Upside.download() }) {

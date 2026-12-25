@@ -45,13 +45,17 @@ class UpdaterTest {
     @After
     fun tearDown() = github.close()
 
-    private fun updater(installedVersion: Long = INSTALLED_VERSION, sdkInt: Int = 34): Updater {
+    private fun updater(
+        installedVersion: Long = INSTALLED_VERSION,
+        sdkInt: Int = 34,
+        config: UpsideConfig = UpsideConfig(REPO, "client-id", "client-secret", notificationIcon = 0),
+    ): Updater {
         val verifier = ApkVerifier(
             readArchive = { _ -> archiveSigners?.let { PackageIdentity(PACKAGE, github.manifest.versionCode, it) } },
             installed = { PackageIdentity(PACKAGE, installedVersion, setOf(SIGNER)) },
         )
         return Updater(
-            config = UpsideConfig(REPO, "client-id", "client-secret", notificationIcon = 0),
+            config = config,
             app = AppInfo(PACKAGE, "App", "1.0.0", installedVersion, sdkInt),
             store = store,
             github = github.client { clock },
@@ -59,6 +63,12 @@ class UpdaterTest {
             apkDir = apkDir,
             now = { clock },
         )
+    }
+
+    /** An updater for an app whose repository is public. */
+    private fun publicUpdater(repo: String = REPO): Updater {
+        github.isPublic = true
+        return updater(config = UpsideConfig(repo, notificationIcon = 0, requiresSignIn = false))
     }
 
     private fun signIn(accessExpiresAt: Long = 0) {
@@ -295,6 +305,77 @@ class UpdaterTest {
 
         assertEquals(UpdateStatus.Available(github.manifest.build()), updater.state.value.update)
         assertEquals(emptyList<String>(), apkDir.list()?.toList())
+    }
+
+    // ---- public repository ---------------------------------------------------------------------
+
+    @Test
+    fun `updates from a public repository without a token or the rate-limited API`() = runTest {
+        val updater = publicUpdater()
+
+        val checkError = updater.check()
+        val downloadError = updater.download()
+
+        assertNull(checkError)
+        assertNull(downloadError)
+        assertEquals(UpdateStatus.Ready(github.manifest.build()), updater.state.value.update)
+        assertTrue(APK_BYTES.contentEquals(updater.readyApk()!!.second.readBytes()))
+        assertTrue(github.requests.all { it.getHeader("Authorization") == null })
+        assertTrue(github.requests.none { it.path.orEmpty().startsWith("/repos/") })
+    }
+
+    @Test
+    fun `downloads the public release it found after a restart and a newer release`() = runTest {
+        publicUpdater().check()
+        github.manifest = ManifestBuilder(versionCode = 30, versionName = "3.0.0")
+
+        publicUpdater().download()
+
+        assertEquals(1, github.requestsTo("/$REPO/releases/download/v2.0.0/app-2.0.0.apk").size)
+    }
+
+    @Test
+    fun `follows a renamed public repository`() = runTest {
+        github.formerRepo = "friends/old-name"
+        val updater = publicUpdater(repo = "friends/old-name")
+
+        val error = updater.check()
+
+        assertNull(error)
+        assertEquals(UpdateStatus.Available(github.manifest.build()), updater.state.value.update)
+    }
+
+    @Test
+    fun `reports a public repository without releases`() = runTest {
+        github.releaseStatus = 404
+        val updater = publicUpdater()
+
+        val error = updater.check()
+
+        assertEquals(UpsideError(UpsideError.Kind.NO_RELEASE, REPO), error)
+    }
+
+    @Test
+    fun `reports a public release without update json`() = runTest {
+        github.hasManifestAsset = false
+        val updater = publicUpdater()
+
+        val error = updater.check()
+
+        assertEquals(UpsideError(UpsideError.Kind.INVALID_RELEASE, "release v2.0.0 has no update.json"), error)
+    }
+
+    @Test
+    fun `asks for notifications once and only for automatic checks without sign-in`() {
+        assertFalse(updater().claimNotificationPrompt())
+
+        val updater = publicUpdater()
+        updater.setCheckMode(CheckMode.ON_OPEN)
+        assertFalse(updater.claimNotificationPrompt())
+
+        updater.setCheckMode(CheckMode.AUTOMATIC)
+        assertTrue(updater.claimNotificationPrompt())
+        assertFalse(updater.claimNotificationPrompt())
     }
 
     // ---- sign-in -------------------------------------------------------------------------------

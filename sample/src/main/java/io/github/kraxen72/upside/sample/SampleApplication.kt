@@ -16,6 +16,7 @@ class SampleApplication : Application() {
                 notificationIcon = R.drawable.ic_sample_update,
                 githubUrl = BuildConfig.FAKE_GITHUB_URL,
                 githubApiUrl = BuildConfig.FAKE_GITHUB_URL,
+                requiresSignIn = !BuildConfig.PUBLIC_REPO,
             ),
         )
     }

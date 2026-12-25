@@ -48,7 +48,7 @@ public class UpsidePreference @JvmOverloads constructor(
             Upside.state.collect { state ->
                 summary = when {
                     !state.isConfigured -> context.getString(R.string.upside_not_configured)
-                    !state.isSignedIn -> context.getString(R.string.upside_sign_in_banner)
+                    state.needsSignIn -> context.getString(R.string.upside_sign_in_banner)
                     state.error != null -> UpsideTexts.error(context, state.error!!)
                     else -> UpsideTexts.status(context, state).orEmpty()
                 }

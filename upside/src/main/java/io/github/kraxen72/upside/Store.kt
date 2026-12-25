@@ -2,10 +2,12 @@ package io.github.kraxen72.upside
 
 import android.content.Context
 import androidx.core.content.edit
+import java.io.File
 
 /** Upside's persisted state, in a private SharedPreferences file. */
 internal class Store(context: Context) {
     private val prefs = context.getSharedPreferences("io.github.kraxen72.upside", Context.MODE_PRIVATE)
+    private val dailyCheckMarker = File(context.noBackupFilesDir, "upside-daily-check")
 
     var tokens: Tokens?
         get() {
@@ -32,6 +34,11 @@ internal class Store(context: Context) {
         get() = prefs.getBoolean(SIGN_IN_PROMPTED, false)
         set(value) = prefs.edit { putBoolean(SIGN_IN_PROMPTED, value) }
 
+    /** Whether Upside asked for the notification permission outside of a sign-in. */
+    var notificationsPrompted: Boolean
+        get() = prefs.getBoolean(NOTIFICATIONS_PROMPTED, false)
+        set(value) = prefs.edit { putBoolean(NOTIFICATIONS_PROMPTED, value) }
+
     /** Null until the user picks a mode, so a changed default in the host config still applies. */
     var checkMode: CheckMode?
         get() = prefs.getString(CHECK_MODE, null)?.let { name -> CheckMode.entries.firstOrNull { it.name == name } }
@@ -49,26 +56,36 @@ internal class Store(context: Context) {
         get() = prefs.getLong(SKIPPED_VERSION, 0).takeIf { it > 0 }
         set(value) = prefs.edit { putLong(SKIPPED_VERSION, value ?: 0) }
 
-    /** Whether the daily WorkManager check is enqueued, as far as Upside last decided. */
+    /**
+     * Whether the daily WorkManager check is enqueued, as far as Upside last decided.
+     *
+     * Android backups contain the preferences but not WorkManager's jobs, so this is a file outside
+     * the backup. A phone restored from one then schedules its own check.
+     */
     var dailyCheckScheduled: Boolean
-        get() = prefs.getBoolean(DAILY_CHECK_SCHEDULED, false)
-        set(value) = prefs.edit { putBoolean(DAILY_CHECK_SCHEDULED, value) }
+        get() = dailyCheckMarker.exists()
+        set(value) {
+            if (value) dailyCheckMarker.createNewFile() else dailyCheckMarker.delete()
+        }
 
     /** Version whose notification was already posted, so each release notifies once. */
     var notifiedVersionCode: Long
         get() = prefs.getLong(NOTIFIED_VERSION, 0)
         set(value) = prefs.edit { putLong(NOTIFIED_VERSION, value) }
 
-    /** The newer release found by the last check, with the asset ID of its APK. */
+    /** The newer release found by the last check, with the place to download its APK from. */
     var pending: PendingUpdate?
         get() {
             val json = prefs.getString(PENDING_MANIFEST, null) ?: return null
             val manifest = runCatching { UpdateManifest.parse(json) }.getOrNull() ?: return null
-            return PendingUpdate(manifest, prefs.getLong(PENDING_ASSET, 0))
+            val url = prefs.getString(PENDING_URL, null)
+            val apk = if (url != null) ApkSource.PublicUrl(url) else ApkSource.PrivateAsset(prefs.getLong(PENDING_ASSET, 0))
+            return PendingUpdate(manifest, apk)
         }
         set(value) = prefs.edit {
             putString(PENDING_MANIFEST, value?.manifest?.toJson())
-            putLong(PENDING_ASSET, value?.apkAssetId ?: 0)
+            putLong(PENDING_ASSET, (value?.apk as? ApkSource.PrivateAsset)?.id ?: 0)
+            putString(PENDING_URL, (value?.apk as? ApkSource.PublicUrl)?.url)
         }
 
     /** OAuth `state` and PKCE verifier of the sign-in in progress; kept across process death. */
@@ -98,17 +115,27 @@ internal class Store(context: Context) {
         const val REFRESH_EXPIRES_AT = "refresh_expires_at"
         const val ACCOUNT = "account"
         const val SIGN_IN_PROMPTED = "sign_in_prompted"
+        const val NOTIFICATIONS_PROMPTED = "notifications_prompted"
         const val CHECK_MODE = "check_mode"
         const val LAST_CHECK = "last_check"
         const val LAST_CHECK_ATTEMPT = "last_check_attempt"
         const val SKIPPED_VERSION = "skipped_version"
         const val NOTIFIED_VERSION = "notified_version"
-        const val DAILY_CHECK_SCHEDULED = "daily_check_scheduled"
         const val PENDING_MANIFEST = "pending_manifest"
         const val PENDING_ASSET = "pending_asset"
+        const val PENDING_URL = "pending_url"
         const val AUTH_STATE = "auth_state"
         const val AUTH_VERIFIER = "auth_verifier"
     }
 }
 
-internal data class PendingUpdate(val manifest: UpdateManifest, val apkAssetId: Long)
+internal data class PendingUpdate(val manifest: UpdateManifest, val apk: ApkSource)
+
+/** Where to download a release's APK from. */
+internal sealed interface ApkSource {
+    /** A release asset in a private repository, readable with the user's token. */
+    data class PrivateAsset(val id: Long) : ApkSource
+
+    /** A download link of a public release. */
+    data class PublicUrl(val url: String) : ApkSource
+}

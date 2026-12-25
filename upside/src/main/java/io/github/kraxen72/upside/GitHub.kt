@@ -27,7 +27,7 @@ internal class OAuthException(val code: String, description: String?) :
     IOException(description ?: code)
 
 /**
- * Minimal client for the GitHub REST and OAuth endpoints Upside uses.
+ * Minimal client for the GitHub REST and OAuth endpoints and the release downloads Upside uses.
  *
  * The base URLs are parameters so tests can point the client at a local server.
  */
@@ -90,9 +90,7 @@ internal class GitHub(
 
         val status = connection.responseCode
         if (status in 300..399) {
-            val location = connection.getHeaderField("Location")
-                ?: throw HttpStatusException(status, "redirect without Location")
-            val target = URL(connection.url, location) // Location may be relative
+            val target = connection.redirectTarget()
             connection.disconnect()
             val storage = target.openConnection() as HttpURLConnection
             storage.connectTimeout = TIMEOUT_MILLIS
@@ -100,6 +98,41 @@ internal class GitHub(
             storage.checkStatus()
             return storage
         }
+        connection.checkStatus()
+        return connection
+    }
+
+    /**
+     * Finds [assetName] in the latest release of a public [repo], without a token.
+     *
+     * GitHub redirects `releases/latest/download/<asset>` to `releases/download/<tag>/<asset>`. The
+     * returned second URL keeps pointing at the same release when a newer one appears. GitHub
+     * redirects there even when the release has no such asset; opening the URL then fails with 404.
+     *
+     * The REST API is avoided because GitHub limits it to 60 requests per hour for each IP
+     * address without a token, and users on the same network share that address.
+     */
+    fun latestPublicAssetUrl(repo: String, assetName: String): URL {
+        var url = URL("$webBase/$repo/releases/latest/download/$assetName")
+        // a renamed repository adds a redirect before the one to the release
+        repeat(MAX_REDIRECTS) {
+            val connection = open(url.toString())
+            connection.instanceFollowRedirects = false
+            val status = connection.responseCode
+            if (status !in 300..399) {
+                connection.checkStatus()
+                throw HttpStatusException(status, "expected a redirect to the latest release")
+            }
+            url = connection.redirectTarget()
+            connection.disconnect()
+            if ("/releases/download/" in url.path) return url
+        }
+        throw IOException("too many redirects for the latest release of $repo")
+    }
+
+    /** Opens an asset of a public release. The caller closes the connection's stream. */
+    fun openPublicAsset(url: URL): HttpURLConnection {
+        val connection = open(url.toString())
         connection.checkStatus()
         return connection
     }
@@ -138,14 +171,21 @@ internal class GitHub(
         return connection.inputStream
     }
 
-    private fun open(url: String, token: String): HttpURLConnection {
+    private fun open(url: String, token: String? = null): HttpURLConnection {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MILLIS
         connection.readTimeout = TIMEOUT_MILLIS
-        connection.setRequestProperty("Authorization", "Bearer $token")
-        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
         connection.setRequestProperty("User-Agent", USER_AGENT)
+        if (token != null) {
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        }
         return connection
+    }
+
+    private fun HttpURLConnection.redirectTarget(): URL {
+        val location = getHeaderField("Location") ?: throw HttpStatusException(responseCode, "redirect without Location")
+        return URL(url, location) // Location may be relative
     }
 
     private fun HttpURLConnection.checkStatus() {
@@ -159,6 +199,7 @@ internal class GitHub(
 
     private companion object {
         const val TIMEOUT_MILLIS = 30_000
+        const val MAX_REDIRECTS = 5
         const val USER_AGENT = "Upside"
 
         fun InputStream.readText(): String = use { it.readBytes().decodeToString() }

@@ -1,4 +1,4 @@
-# Upside: private-app APK updater
+# Upside: APK updater for apps on GitHub releases
 
 Status: spec round 2, decisions settled. Ownership: instrumental.
 
@@ -10,6 +10,8 @@ itself is a public repo.
 
 The app never requires sign-in or internet. Without sign-in it works normally and only lacks
 updates.
+
+Apps in a public repository get updates without sign-in, see [Public apps](#public-apps).
 
 ## Pieces
 
@@ -44,6 +46,18 @@ without changing the app-facing API.
 5. Install via `PackageInstaller` session with `USER_ACTION_NOT_REQUIRED` and, on Android 14+,
    `setRequestUpdateOwnership(true)`. The first self-update shows the system dialog once; later
    ones are silent when Android allows. Downloaded-but-not-installed updates survive restarts.
+
+## Public apps
+
+A public app sets `requiresSignIn = false` and passes no GitHub App credentials. The update flow,
+check modes and `update.json` are the same as for private apps, with these differences:
+
+- `update.json` and the APK come from the release's public download links, which need no token and
+  do not count towards the REST API's hourly limit.
+- The settings show the status and check modes right away. There are no sign-in prompts or account
+  rows.
+- `UpsideUpdateHost` and `UpsideDialogs.attach` ask for the notification permission once, if checks
+  are automatic. Private apps ask after sign-in.
 
 ## Release manifest (`update.json`)
 
