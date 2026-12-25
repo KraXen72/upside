@@ -26,7 +26,7 @@ subprojects {
         extensions.configure<LibraryExtension> {
             compileSdk = 36
             defaultConfig {
-                minSdk = 28
+                minSdk = 26
                 consumerProguardFiles("consumer-rules.pro")
             }
             compileOptions {

@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
 import android.util.Log
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -262,7 +263,7 @@ internal class Runtime(val context: Context, val config: UpsideConfig) {
                 packageName = context.packageName,
                 appName = context.applicationInfo.loadLabel(context.packageManager).toString(),
                 versionName = packageInfo.versionName.orEmpty(),
-                versionCode = packageInfo.longVersionCode,
+                versionCode = PackageInfoCompat.getLongVersionCode(packageInfo),
             )
         }
     }

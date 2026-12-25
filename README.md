@@ -104,7 +104,7 @@ Public apps need none of this; continue with the checklist.
 
 ## Checklist: set up auto-update through Upside
 
-Follow these steps in the app repository. The app needs `minSdk` 28 or higher.
+Follow these steps in the app repository. The app needs `minSdk` 26 or higher.
 
 1. **Repository.** In `settings.gradle.kts`, under `dependencyResolutionManagement.repositories`:
 
