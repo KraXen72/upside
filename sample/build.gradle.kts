@@ -10,6 +10,8 @@ plugins {
 val sampleVersionCode = providers.gradleProperty("sample.versionCode").getOrElse("1").toInt()
 // the emulator reaches the development machine's localhost at 10.0.2.2
 val fakeGitHubUrl = providers.gradleProperty("sample.githubUrl").getOrElse("http://10.0.2.2:8765")
+// `-Psample.public=true` updates without sign-in, for `tools/fake_github.py --public`
+val samplePublic = providers.gradleProperty("sample.public").getOrElse("false").toBoolean()
 
 android {
     namespace = "io.github.kraxen72.upside.sample"
@@ -22,6 +24,7 @@ android {
         versionCode = sampleVersionCode
         versionName = "1.0.$sampleVersionCode"
         buildConfigField("String", "FAKE_GITHUB_URL", "\"$fakeGitHubUrl\"")
+        buildConfigField("boolean", "PUBLIC_REPO", "$samplePublic")
     }
 
     buildFeatures {

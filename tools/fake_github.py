@@ -3,7 +3,8 @@
 
 It serves one repository whose latest release holds ``APK`` and the ``update.json`` that
 ``upside_manifest.py`` writes for it. Sign-in shows an "Authorize" link like GitHub's page and
-checks the PKCE verifier; asset downloads redirect to ``/storage/...`` like GitHub's.
+checks the PKCE verifier; asset downloads redirect to ``/storage/...`` like GitHub's. With
+``--public`` the repository's download links also work without a token, like a public repository's.
 
 Usage::
 
@@ -35,8 +36,9 @@ LOGIN = "friend"
 class FakeGitHub:
     """State shared by all requests: the release and the sign-ins in progress."""
 
-    def __init__(self, apk: Path, repo: str, changelog: str):
+    def __init__(self, apk: Path, repo: str, changelog: str, public: bool = False):
         self.repo = repo
+        self.public = public
         self.apk_name = f"sample-{apk.stem}.apk"
         self.apk_bytes = apk.read_bytes()
         manifest = build_manifest(apk, self.apk_name, changelog)
@@ -72,6 +74,8 @@ def make_handler(github: FakeGitHub) -> type[BaseHTTPRequestHandler]:
                 return self.send(200, github.manifest_bytes, "application/json")
             if url.path == f"/storage/{APK_ASSET_ID}":
                 return self.send(200, github.apk_bytes, "application/vnd.android.package-archive")
+            if github.public and url.path.startswith(f"/{github.repo}/releases/"):
+                return self.public_download(url.path.removeprefix(f"/{github.repo}/releases/"))
 
             if self.headers.get("Authorization", "").removeprefix("Bearer ") not in github.tokens:
                 return self.send_json(401, {"message": "Bad credentials"})
@@ -81,11 +85,20 @@ def make_handler(github: FakeGitHub) -> type[BaseHTTPRequestHandler]:
                 return self.send_json(200, github.release())
             prefix = f"/repos/{github.repo}/releases/assets/"
             if url.path.startswith(prefix):
-                self.send_response(302)
-                self.send_header("Location", f"/storage/{url.path.removeprefix(prefix)}")
-                self.end_headers()
-                return None
+                return self.redirect(f"/storage/{url.path.removeprefix(prefix)}")
             return self.send_json(404, {"message": "Not Found"})
+
+        def public_download(self, path: str) -> None:
+            """Answer ``latest/download/<asset>`` and ``download/<tag>/<asset>``."""
+            release = github.release()
+            asset_name = path.rsplit("/", 1)[-1]
+            if path.startswith("latest/download/"):
+                return self.redirect(f"/{github.repo}/releases/download/{release['tag_name']}/{asset_name}")
+
+            asset_ids = {asset["name"]: asset["id"] for asset in release["assets"]}
+            if path != f"download/{release['tag_name']}/{asset_name}" or asset_name not in asset_ids:
+                return self.send_json(404, {"message": "Not Found"})
+            return self.redirect(f"/storage/{asset_ids[asset_name]}")
 
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", 0))
@@ -118,6 +131,12 @@ def make_handler(github: FakeGitHub) -> type[BaseHTTPRequestHandler]:
             )
             self.send(200, page.encode(), "text/html")
 
+        def redirect(self, location: str) -> None:
+            self.send_response(302)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def send_json(self, status: int, body: dict) -> None:
             self.send(status, json.dumps(body).encode(), "application/json")
 
@@ -137,9 +156,10 @@ def main() -> int:
     parser.add_argument("--repo", default="friends/sample")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--changelog", default="## Changes\n- Something new\n- A fixed bug")
+    parser.add_argument("--public", action="store_true", help="serve the release without sign-in")
     args = parser.parse_args()
 
-    github = FakeGitHub(args.apk, args.repo, args.changelog)
+    github = FakeGitHub(args.apk, args.repo, args.changelog, args.public)
     server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(github))
     print(f"Fake GitHub on port {args.port}: {args.repo} {github.version_name}", flush=True)
     server.serve_forever()
