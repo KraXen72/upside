@@ -4,7 +4,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -140,6 +143,27 @@ class UpsideComposeTest {
         compose.onNodeWithText("Changes\n• Faster start").assertIsDisplayed()
         compose.onNodeWithText("Skip this version").assertIsDisplayed()
         compose.onNodeWithText("Install").assertIsDisplayed()
+    }
+
+    @Test
+    fun `announces the finished download after the update was available for a moment`() {
+        var state by mutableStateOf(SIGNED_IN.copy(update = UpdateStatus.Available(RELEASE)))
+        compose.setContent {
+            MaterialTheme {
+                val snackbars = remember { SnackbarHostState() }
+                Box {
+                    UpdatePrompts(state, snackbars)
+                    SnackbarHost(snackbars)
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        state = state.copy(update = UpdateStatus.Downloading(RELEASE, 0f))
+        compose.waitForIdle()
+        state = state.copy(update = UpdateStatus.Ready(RELEASE))
+
+        compose.onNodeWithText("Update 2.0.0 is ready").assertIsDisplayed()
     }
 
     @Test

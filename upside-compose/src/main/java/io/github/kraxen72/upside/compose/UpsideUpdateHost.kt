@@ -64,7 +64,7 @@ public fun UpsideUpdateHost(snackbarHostState: SnackbarHostState? = null) {
 internal fun UpdatePrompts(state: UpsideState, snackbars: SnackbarHostState) {
     val context = LocalContext.current
     var dialogOpen by rememberSaveable { mutableStateOf(false) }
-    // the snackbar appears once per version and screen, not on every recomposition
+    // the snackbar appears once per version and screen, and again when a download has finished
     var announcedVersion by rememberSaveable { mutableLongStateOf(0L) }
 
     if (state.needsSignIn && !state.signInPrompted) {
@@ -81,6 +81,8 @@ internal fun UpdatePrompts(state: UpsideState, snackbars: SnackbarHostState) {
     // announced does not cancel the snackbar
     val announce = if (prompt && manifest != null) manifest else null
     LaunchedEffect(announce?.versionCode) {
+        // a check reports the update as available for a moment before its download starts
+        if (update is UpdateStatus.Downloading) announcedVersion = 0
         if (announce == null || announcedVersion == announce.versionCode) return@LaunchedEffect
         announcedVersion = announce.versionCode
         val message = context.getString(
