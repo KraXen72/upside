@@ -2,10 +2,12 @@ package io.github.kraxen72.upside
 
 import android.content.Context
 import androidx.core.content.edit
+import java.io.File
 
 /** Upside's persisted state, in a private SharedPreferences file. */
 internal class Store(context: Context) {
     private val prefs = context.getSharedPreferences("io.github.kraxen72.upside", Context.MODE_PRIVATE)
+    private val dailyCheckMarker = File(context.noBackupFilesDir, "upside-daily-check")
 
     var tokens: Tokens?
         get() {
@@ -54,10 +56,17 @@ internal class Store(context: Context) {
         get() = prefs.getLong(SKIPPED_VERSION, 0).takeIf { it > 0 }
         set(value) = prefs.edit { putLong(SKIPPED_VERSION, value ?: 0) }
 
-    /** Whether the daily WorkManager check is enqueued, as far as Upside last decided. */
+    /**
+     * Whether the daily WorkManager check is enqueued, as far as Upside last decided.
+     *
+     * Android backups contain the preferences but not WorkManager's jobs, so this is a file outside
+     * the backup. A phone restored from one then schedules its own check.
+     */
     var dailyCheckScheduled: Boolean
-        get() = prefs.getBoolean(DAILY_CHECK_SCHEDULED, false)
-        set(value) = prefs.edit { putBoolean(DAILY_CHECK_SCHEDULED, value) }
+        get() = dailyCheckMarker.exists()
+        set(value) {
+            if (value) dailyCheckMarker.createNewFile() else dailyCheckMarker.delete()
+        }
 
     /** Version whose notification was already posted, so each release notifies once. */
     var notifiedVersionCode: Long
@@ -112,7 +121,6 @@ internal class Store(context: Context) {
         const val LAST_CHECK_ATTEMPT = "last_check_attempt"
         const val SKIPPED_VERSION = "skipped_version"
         const val NOTIFIED_VERSION = "notified_version"
-        const val DAILY_CHECK_SCHEDULED = "daily_check_scheduled"
         const val PENDING_MANIFEST = "pending_manifest"
         const val PENDING_ASSET = "pending_asset"
         const val PENDING_URL = "pending_url"

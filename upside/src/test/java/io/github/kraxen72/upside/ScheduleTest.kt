@@ -90,6 +90,18 @@ class ScheduleTest {
     }
 
     @Test
+    fun `schedules the daily check on a phone restored from a backup`() {
+        // Upside 0.1 stored this in the preferences, which a backup contains
+        context.getSharedPreferences("io.github.kraxen72.upside", Context.MODE_PRIVATE).edit()
+            .putBoolean("daily_check_scheduled", true).commit()
+        val runtime = Runtime(context, UpsideConfig("friends/app", notificationIcon = 0, requiresSignIn = false))
+
+        runtime.reconcileSchedule()
+
+        assertEquals(listOf(WorkInfo.State.ENQUEUED), dailyCheckStates())
+    }
+
+    @Test
     fun `schedules nothing when a private app lacks its credentials`() {
         signIn()
         val runtime = Runtime(context, UpsideConfig("friends/app", notificationIcon = 0))
