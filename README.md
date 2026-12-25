@@ -1,12 +1,17 @@
 # Upside
 
-Upside updates Android apps that you share privately through GitHub releases. A friend installs
-the app once and taps "Sign in with GitHub". From then on the app finds new releases, downloads
-them and installs them with at most one tap. The app repositories stay private.
+Upside updates Android apps that you publish through GitHub releases. The user installs the app
+once. From then on the app finds new releases, downloads them and installs them with at most one
+tap.
 
-The app works normally without sign-in or internet; it only lacks updates.
+| App repository | What the user does |
+| --- | --- |
+| Public | Nothing. Updates work right after the install, without a GitHub account. |
+| Private | Taps "Sign in with GitHub" once. You choose who has access to the repository. |
 
-## Invite a friend
+The app works normally without internet or sign-in; it only lacks updates.
+
+## Invite a friend to a private app
 
 A friend needs read access to the app's private repository; that access is what lets Upside
 see the releases. Each app repository is shared separately.
@@ -33,6 +38,8 @@ checks then fail with "No release found".
 
 ## How it works
 
+This is the flow of a private app. A public app skips the sign-in.
+
 ```mermaid
 sequenceDiagram
     participant App as App with Upside
@@ -45,8 +52,8 @@ sequenceDiagram
     App->>App: Notification "Update ready" → install
 ```
 
-1. **Sign-in.** The app opens GitHub's authorize page of the "Upside" GitHub App. GitHub sends the
-   user back to `upside://<applicationId>/auth`, and Upside exchanges the code for a token. The
+1. **Sign-in (private apps).** The app opens GitHub's authorize page of the "Upside" GitHub App.
+   GitHub sends the user back to `upside://<applicationId>/auth`, and Upside exchanges the code for a token. The
    token can only read repositories that the user can see and the GitHub App is installed on.
 2. **Check.** Once a day (or when the app opens, or only on "Check now"), Upside reads
    `update.json` from the repository's latest release.
@@ -58,8 +65,14 @@ sequenceDiagram
    not install apps yet, Upside opens the system switch for it and shows "Toggle this switch to get
    updates for <App>". Android 12 and newer can install later updates without a confirmation.
 
-The GitHub App's client secret ships inside each APK. That is acceptable because the APKs are
-shared privately; anyone with the secret can only start sign-ins for this GitHub App.
+The GitHub App's client secret ships inside each private app's APK. That is acceptable because
+those APKs are shared privately; anyone with the secret can only start sign-ins for this GitHub
+App. Public apps contain no secret.
+
+Public apps read releases through GitHub's download links
+(`https://github.com/<owner>/<repo>/releases/latest/download/update.json`). GitHub limits its REST
+API to 60 requests per hour for each IP address without sign-in, which people on the same network
+would share.
 
 ## Modules
 
@@ -72,7 +85,9 @@ shared privately; anyone with the secret can only start sign-ins for this GitHub
 Both UI artifacts include `upside`. Coordinates on JitPack are
 `com.github.KraXen72.upside:<artifact>:<version>`; versions are the repository's tags.
 
-## One-time setup
+## One-time setup for private apps
+
+Public apps need none of this; continue with the checklist.
 
 1. Create a GitHub organization, move the private app repositories into it, and invite each friend
    as an outside collaborator with read access. Friends accept the email invitation.
@@ -89,7 +104,7 @@ Both UI artifacts include `upside`. Coordinates on JitPack are
 
 ## Checklist: set up auto-update through Upside
 
-Follow these steps in the app repository.
+Follow these steps in the app repository. The app needs `minSdk` 28 or higher.
 
 1. **Repository.** In `settings.gradle.kts`, under `dependencyResolutionManagement.repositories`:
 
@@ -99,9 +114,9 @@ Follow these steps in the app repository.
 
 2. **Dependency.** Compose apps add `com.github.KraXen72.upside:upside-compose:<version>`;
    View-based apps add `com.github.KraXen72.upside:upside-xml:<version>`.
-3. **Credentials.** Read `upside.clientId` and `upside.clientSecret` from `local.properties` into
-   `BuildConfig` fields, escaped as string literals, with an empty default. Do not commit them.
-4. **Init.** In `Application.onCreate`:
+3. **Credentials (private apps).** Read `upside.clientId` and `upside.clientSecret` from
+   `local.properties` into `BuildConfig` fields, escaped as string literals, with an empty default. Do not commit them.
+4. **Init.** In `Application.onCreate` of a private app:
 
    ```kotlin
    Upside.init(this, UpsideConfig(
@@ -112,17 +127,28 @@ Follow these steps in the app repository.
    ))
    ```
 
+   Of a public app:
+
+   ```kotlin
+   Upside.init(this, UpsideConfig(
+       repo = "my-org/my-app",
+       notificationIcon = R.drawable.ic_notification, // monochrome small icon
+       requiresSignIn = false,
+   ))
+   ```
+
 5. **Settings entry.**
-   - Compose: `UpsideSettingsSection()` where the app shows settings or About. Put
-     `UpsideSignInBanner()` at the top of the settings screen if the section is further down.
+   - Compose: `UpsideSettingsSection()` where the app shows settings or About. In a private app,
+     put `UpsideSignInBanner()` at the top of the settings screen if the section is further down.
    - XML: add `<io.github.kraxen72.upside.xml.UpsidePreferenceCategory />` to the preference XML,
-     and `<io.github.kraxen72.upside.xml.UpsideSignInPreference />` at its top. Use
+     and in a private app `<io.github.kraxen72.upside.xml.UpsideSignInPreference />` at its top. Use
      `app:iconSpaceReserved="false"` on both when the other preferences do. Alternatively,
      `<io.github.kraxen72.upside.xml.UpsidePreference />` is one row that opens a separate screen.
 6. **Prompts on the main screen.**
    - Compose: call `UpsideUpdateHost(snackbarHostState)` inside the main screen and pass the
      `SnackbarHostState` of its `Scaffold`. Without an argument it draws its own snackbar.
    - XML: call `UpsideDialogs.attach(this)` in the main activity's `onCreate`.
+   - In a public app, this also asks for the notification permission once.
 7. **Release script.** Copy [`tools/upside_manifest.py`](tools/upside_manifest.py) into the app
    repository. After building the signed APK, run it and upload `update.json` next to the APK on
    the same GitHub release:
@@ -135,14 +161,19 @@ Follow these steps in the app repository.
 
    Upside reads the latest published release only, so publish drafts after both uploads finish.
    The `--apk-name` must equal the APK's asset name on the release.
-8. **Redirect URI.** Add `upside://<applicationId>/auth` to the GitHub App.
-9. **Verify.** Build without credentials: the settings say "Updates are not set up in this build".
-   Build with them, sign in, and check that "Check now" reports the latest release.
+8. **Redirect URI (private apps).** Add `upside://<applicationId>/auth` to the GitHub App.
+9. **Verify.** "Check now" must report the latest release. In a private app, sign in first. A
+   private app built without credentials says "Updates are not set up in this build".
+
+Copies installed before the app included Upside cannot update themselves. Their users install the
+first release with Upside by hand, signed with the same key.
 
 The library manifest adds the permissions Upside needs (`INTERNET`, `REQUEST_INSTALL_PACKAGES`,
 `UPDATE_PACKAGES_WITHOUT_USER_ACTION`, `ENFORCE_UPDATE_OWNERSHIP`, `POST_NOTIFICATIONS`) and the
-activity that receives `upside://<applicationId>/auth`. After sign-in, Upside asks for the
-notification permission on Android 13 and newer if the app does not have it yet.
+activity that receives `upside://<applicationId>/auth`. On Android 13 and newer, Upside asks for
+the notification permission if the app does not have it yet: a private app after sign-in, a public
+app when its main screen first opens. Without the permission, updates are announced only inside the
+app.
 
 ## Release manifest (`update.json`)
 
@@ -201,6 +232,9 @@ Tab, check, download, verification, the install permission and the install itsel
 2. Serve the update: `tools/fake_github.py build/e2e/sample-v2.apk`. The emulator reaches it at
    `http://10.0.2.2:8765`, the address the sample app uses.
 3. Open the sample, sign in ("Authorize" on the fake page), and tap "Check now", then "Install".
+
+To try a public app, add `-Psample.public=true` to both builds and `--public` to
+`tools/fake_github.py`. The sample then has no sign-in.
 
 On emulator images with Google Play, Play Protect asks to scan the unknown app before each
 install; "More details" → "Install without scanning" continues.
