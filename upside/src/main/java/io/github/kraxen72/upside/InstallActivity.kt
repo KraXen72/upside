@@ -83,10 +83,20 @@ internal class InstallActivity : Activity() {
             try {
                 withContext(Dispatchers.IO) { commitSession(apk) }
             } catch (e: IOException) {
-                runtime.updater.reportInstallFailure(e.message)
-                if (!isDestroyed) finish()
+                reportFailure(e)
+            } catch (e: SecurityException) {
+                // the phone's owner or a policy forbids installs
+                reportFailure(e)
+            } catch (e: IllegalStateException) {
+                // the system ended the session, or has too many of them
+                reportFailure(e)
             }
         }
+    }
+
+    private fun reportFailure(e: Exception) {
+        Upside.requireRuntime.updater.reportInstallFailure(e.message)
+        if (!isDestroyed) finish()
     }
 
     private fun commitSession(apk: File) {
@@ -113,7 +123,7 @@ internal class InstallActivity : Activity() {
             session.close()
         } catch (e: Exception) {
             session.abandon()
-            throw e as? IOException ?: IOException(e.message, e)
+            throw e
         }
     }
 

@@ -27,10 +27,7 @@ class ScheduleTest {
         WorkManager.getInstance(context).getWorkInfosForUniqueWork("upside-check").get().map { it.state }
 
     private fun signIn() {
-        Store(context).apply {
-            tokens = Tokens("access", 0, null, 0)
-            account = "friend"
-        }
+        Store(context).session = Session("friend", Tokens("access", 0, null, 0))
     }
 
     @Test

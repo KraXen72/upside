@@ -13,7 +13,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONException
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -49,7 +51,11 @@ internal class Updater(
     private val mutableState = MutableStateFlow(initialState())
     val state: StateFlow<UpsideState> = mutableState.asStateFlow()
 
-    val redirectUri: String get() = "upside://${app.packageName}/auth"
+    val redirectUri: String
+        get() = when (config.redirectUri) {
+            RedirectUri.SHARED -> "upside://auth/${app.packageName}"
+            RedirectUri.PER_APP -> "upside://${app.packageName}/auth"
+        }
 
     // ---- sign-in -------------------------------------------------------------------------------
 
@@ -64,17 +70,17 @@ internal class Updater(
     /** Finishes a sign-in from GitHub's redirect. Returns true when the user is now signed in. */
     suspend fun completeSignIn(redirect: Uri): Boolean = withContext(Dispatchers.IO) {
         val request = store.authRequest
-        store.authRequest = null
-
         val code = redirect.getQueryParameter("code")
         val failure = when {
             request == null -> "no sign-in was in progress"
+            // comes first: websites and other apps can open this link too, with an error text of their own
+            redirect.getQueryParameter("state") != request.first -> "the sign-in response did not match the request"
             redirect.getQueryParameter("error") != null ->
                 redirect.getQueryParameter("error_description") ?: redirect.getQueryParameter("error")
-            redirect.getQueryParameter("state") != request.first -> "the sign-in response did not match the request"
             code == null -> "GitHub sent no authorization code"
             else -> null
         }
+        store.authRequest = null
         if (failure != null || request == null || code == null) {
             mutableState.update { it.copy(error = UpsideError(UpsideError.Kind.SIGN_IN_FAILED, failure)) }
             return@withContext false
@@ -84,8 +90,7 @@ internal class Updater(
         try {
             val tokens = github.exchangeCode(code, redirectUri, request.second)
             val login = github.login(tokens.accessToken)
-            store.tokens = tokens
-            store.account = login
+            store.session = Session(login, tokens)
             mutableState.update { it.copy(account = login, isSigningIn = false) }
             true
         } catch (e: IOException) {
@@ -100,7 +105,7 @@ internal class Updater(
     }
 
     fun signOut() {
-        store.clearSession()
+        store.session = null
         mutableState.update { it.copy(account = null, error = null) }
     }
 
@@ -194,7 +199,7 @@ internal class Updater(
         val release = withToken { token -> github.latestRelease(config.repo, token) }
         val manifestAsset = release.assets.firstOrNull { it.name == MANIFEST_NAME }
             ?: throw InvalidReleaseException("release ${release.tag} has no $MANIFEST_NAME")
-        val manifestJson = withToken { token -> github.openAsset(config.repo, manifestAsset.id, token).readText() }
+        val manifestJson = withToken { token -> github.openAsset(config.repo, manifestAsset.id, token).readManifest() }
 
         return LatestRelease(manifestJson) { manifest ->
             val apkAsset = release.assets.firstOrNull { it.name == manifest.apkName }
@@ -208,7 +213,7 @@ internal class Updater(
 
     private fun latestPublicRelease(): LatestRelease {
         val manifestUrl = github.latestPublicAssetUrl(config.repo, MANIFEST_NAME)
-        val manifestJson = openPublicAsset(manifestUrl).readText()
+        val manifestJson = openPublicAsset(manifestUrl).readManifest()
 
         return LatestRelease(manifestJson) { manifest ->
             // the release's assets share one address, up to the file name
@@ -216,19 +221,34 @@ internal class Updater(
         }
     }
 
-    private fun openPublicAsset(url: URL): HttpURLConnection = try {
-        github.openPublicAsset(url)
+    private fun openPublicAsset(url: URL, offset: Long = 0): HttpURLConnection = try {
+        github.openPublicAsset(url, offset)
     } catch (e: HttpStatusException) {
         if (e.status != 404) throw e
         val (tag, assetName) = url.path.split('/').takeLast(2).map(Uri::decode)
         throw InvalidReleaseException("release $tag has no $assetName")
     }
 
-    private fun HttpURLConnection.readText(): String = inputStream.use { it.readBytes().decodeToString() }
+    private fun HttpURLConnection.readManifest(): String = inputStream.use { input ->
+        val content = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            content.write(buffer, 0, count)
+            if (content.size() > MAX_MANIFEST_BYTES) throw InvalidReleaseException("$MANIFEST_NAME is too large")
+        }
+        content.toByteArray().decodeToString()
+    }
 
     // ---- download ------------------------------------------------------------------------------
 
-    /** Downloads and verifies the pending update's APK. Returns the failure, or null on success. */
+    /**
+     * Downloads and verifies the pending update's APK. Returns the failure, or null on success.
+     *
+     * An interrupted download continues where it stopped. Android ends background work after ten
+     * minutes, so a large APK can need several runs.
+     */
     suspend fun download(): UpsideError? = mutex.withLock {
         withContext(Dispatchers.IO) {
             val pending = store.pending ?: return@withContext null
@@ -247,7 +267,7 @@ internal class Updater(
                 mutableState.update { it.copy(error = null) }
                 null
             } catch (e: Exception) {
-                partial.delete()
+                if (e is InvalidReleaseException) partial.delete()
                 fail(e)
             } finally {
                 mutableState.update { it.copy(update = statusFromStore()) }
@@ -258,16 +278,23 @@ internal class Updater(
     private suspend fun fetchApk(pending: PendingUpdate, target: File) {
         val manifest = pending.manifest
         apkDir.mkdirs()
-        val digest = MessageDigest.getInstance("SHA-256")
-        var written = 0L
-        var reportedPercent = -1
+        val offset = target.length().takeIf { it < manifest.apkSize } ?: 0L
+        if (apkDir.usableSpace < manifest.apkSize - offset) throw IOException("not enough free space for the APK")
 
         val connection = when (val apk = pending.apk) {
-            is ApkSource.PrivateAsset -> withToken { token -> github.openAsset(config.repo, apk.id, token) }
-            is ApkSource.PublicUrl -> openPublicAsset(URL(apk.url))
+            is ApkSource.PrivateAsset -> withToken { token -> github.openAsset(config.repo, apk.id, token, offset) }
+            is ApkSource.PublicUrl -> openPublicAsset(URL(apk.url), offset)
         }
+        // a server that can't continue answers 200 with the whole file
+        val continues = connection.responseCode == HttpURLConnection.HTTP_PARTIAL
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        if (continues) digest.updateFrom(target)
+        var written = if (continues) offset else 0L
+        var reportedPercent = -1
+
         connection.inputStream.use { input ->
-            target.outputStream().use { output ->
+            FileOutputStream(target, continues).use { output ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
                     coroutineContext.ensureActive()
@@ -290,6 +317,15 @@ internal class Updater(
         if (written != manifest.apkSize) throw IOException("download ended after $written of ${manifest.apkSize} bytes")
         val sha256 = with(ApkVerifier) { digest.digest().toHex() }
         if (sha256 != manifest.apkSha256) throw InvalidReleaseException("the APK's SHA-256 does not match $MANIFEST_NAME")
+    }
+
+    private fun MessageDigest.updateFrom(file: File) = file.inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            update(buffer, 0, count)
+        }
     }
 
     // ---- install -------------------------------------------------------------------------------
@@ -326,7 +362,7 @@ internal class Updater(
             installedVersionName = app.versionName,
             installedVersionCode = app.versionCode,
             isConfigured = config.isConfigured,
-            account = store.account,
+            account = store.session?.account,
             isSigningIn = false,
             signInPrompted = store.signInPrompted,
             checkMode = store.checkMode ?: config.defaultCheckMode,
@@ -365,24 +401,26 @@ internal class Updater(
             is IOException -> UpsideError(UpsideError.Kind.NETWORK, e.message)
             else -> throw e
         }
-        mutableState.update { it.copy(error = error, account = store.account) }
+        mutableState.update { it.copy(error = error, account = store.session?.account) }
         return error
     }
 
     /** Runs [request] with a valid access token, refreshing it once when GitHub rejects it. */
     private fun <T> withToken(request: (String) -> T): T {
-        val tokens = store.tokens ?: throw SessionExpiredException()
+        val session = store.session ?: throw SessionExpiredException()
+        val tokens = session.tokens
         val fresh = tokens.accessExpiresAt == 0L || now() < tokens.accessExpiresAt - EXPIRY_MARGIN_MILLIS
-        val accessToken = if (fresh) tokens.accessToken else refresh(tokens).accessToken
+        val accessToken = if (fresh) tokens.accessToken else refresh(session).accessToken
         return try {
             request(accessToken)
         } catch (e: HttpStatusException) {
             if (e.status != 401) throw e
-            request(refresh(store.tokens ?: throw SessionExpiredException()).accessToken)
+            request(refresh(store.session ?: throw SessionExpiredException()).accessToken)
         }
     }
 
-    private fun refresh(tokens: Tokens): Tokens {
+    private fun refresh(session: Session): Tokens {
+        val tokens = session.tokens
         val refreshToken = tokens.refreshToken
         val refreshExpired = tokens.refreshExpiresAt != 0L && now() >= tokens.refreshExpiresAt
         if (refreshToken == null || refreshExpired) expireSession()
@@ -392,14 +430,15 @@ internal class Updater(
         } catch (e: OAuthException) {
             expireSession()
         } catch (e: HttpStatusException) {
-            if (e.status in 400..499) expireSession() else throw e
+            // others, such as 403 and 429 for too many requests, are temporary
+            if (e.status in REJECTED_STATUSES) expireSession() else throw e
         }
-        store.tokens = refreshed
+        if (!store.renewTokens(session, refreshed)) throw SessionExpiredException()
         return refreshed
     }
 
     private fun expireSession(): Nothing {
-        store.clearSession()
+        store.session = null
         throw SessionExpiredException()
     }
 
@@ -412,6 +451,12 @@ internal class Updater(
     companion object {
         const val MANIFEST_NAME = "update.json"
         private const val EXPIRY_MARGIN_MILLIS = 5 * 60_000L
+
+        /** Leaves room for GitHub's longest release notes, 125,000 characters. */
+        private const val MAX_MANIFEST_BYTES = 1024 * 1024
+
+        /** Answers that mean GitHub does not accept the refresh token or the GitHub App anymore. */
+        private val REJECTED_STATUSES = setOf(400, 401, 404)
 
         private fun randomToken(): String {
             val bytes = ByteArray(32)

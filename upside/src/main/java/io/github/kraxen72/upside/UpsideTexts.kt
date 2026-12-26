@@ -3,6 +3,11 @@ package io.github.kraxen72.upside
 import android.content.Context
 import android.text.format.DateUtils
 
+private val HEADING = Regex("^#{1,6}\\s+")
+private val BULLET = Regex("^\\s*[*-]\\s+")
+private val LINK = Regex("\\[([^]]+)]\\([^)]*\\)")
+private val EMPHASIS = Regex("(\\*\\*|__|`)")
+
 /** User-facing texts for [UpsideState], shared by the Compose and XML UIs. */
 public object UpsideTexts {
     /**
@@ -66,10 +71,10 @@ public object UpsideTexts {
         val text = manifest.changelog.trim()
         if (text.isEmpty()) return context.getString(R.string.upside_no_changelog)
         return text.lines().joinToString("\n") { line ->
-            line.replace(Regex("^#{1,6}\\s+"), "")
-                .replace(Regex("^\\s*[*-]\\s+"), "• ")
-                .replace(Regex("\\[([^]]+)]\\([^)]*\\)"), "$1")
-                .replace(Regex("(\\*\\*|__|`)"), "")
+            line.replace(HEADING, "")
+                .replace(BULLET, "• ")
+                .replace(LINK, "$1")
+                .replace(EMPHASIS, "")
         }
     }
 }

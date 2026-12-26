@@ -128,7 +128,7 @@ later by changing the dependency coordinates.
 
 ## Next steps
 
-1. Create org, move repos, create GitHub App (contents: read, callback `upside://<appId>/auth`
-   [INFERENCE: confirm GitHub accepts custom-scheme callbacks; else https app link]).
+1. Create org, move repos, create GitHub App (contents: read, redirect URI `upside://auth` with
+   wildcard matching; each app uses `upside://auth/<applicationId>`).
 2. Build `upside` core + compose + XML UI.
 3. Integrate Mast, release, test update on phone; then uhabits2.

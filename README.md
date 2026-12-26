@@ -45,7 +45,7 @@ sequenceDiagram
     participant App as App with Upside
     participant GitHub
     App->>GitHub: Sign in (Custom Tab, GitHub App)
-    GitHub-->>App: upside://<applicationId>/auth?code=…
+    GitHub-->>App: upside://auth/<applicationId>?code=…
     App->>GitHub: Daily: latest release, update.json
     App->>GitHub: Wi-Fi: download the APK
     App->>App: Check SHA-256 and signing certificate
@@ -53,7 +53,7 @@ sequenceDiagram
 ```
 
 1. **Sign-in (private apps).** The app opens GitHub's authorize page of the "Upside" GitHub App.
-   GitHub sends the user back to `upside://<applicationId>/auth`, and Upside exchanges the code for a token. The
+   GitHub sends the user back to `upside://auth/<applicationId>`, and Upside exchanges the code for a token. The
    token can only read repositories that the user can see and the GitHub App is installed on.
 2. **Check.** Once a day (or when the app opens, or only on "Check now"), Upside reads
    `update.json` from the repository's latest release.
@@ -65,9 +65,13 @@ sequenceDiagram
    not install apps yet, Upside opens the system switch for it and shows "Toggle this switch to get
    updates for <App>". Android 12 and newer can install later updates without a confirmation.
 
-The GitHub App's client secret ships inside each private app's APK. That is acceptable because
-those APKs are shared privately; anyone with the secret can only start sign-ins for this GitHub
-App. Public apps contain no secret.
+An interrupted download continues where it stopped. The GitHub tokens stay out of Android backups.
+
+The GitHub App's client secret ships inside each private app's APK, so share those APKs only with people you
+trust. Someone who extracts the secret can build an app that asks people to sign in to your GitHub App. If a person
+approves that on GitHub, that app can read the repositories that both the person and the GitHub App can access. It
+cannot publish updates: Upside installs only APKs signed with the same key as the installed app. Public apps contain no
+secret.
 
 Public apps read releases through GitHub's download links
 (`https://github.com/<owner>/<repo>/releases/latest/download/update.json`). GitHub limits its REST
@@ -92,15 +96,23 @@ Public apps need none of this; continue with the checklist.
 1. Create a GitHub organization, move the private app repositories into it, and invite each friend
    as an outside collaborator with read access. Friends accept the email invitation.
 2. In the organization's settings, create a GitHub App (Developer settings → GitHub Apps → New):
-   - **Identifying and authorizing users → Redirect URI:** `upside://<applicationId>/auth` for each app, for example
-     `upside://io.github.kraxen72.mast/auth`. A GitHub App accepts up to 10 redirect URIs.
+   - **Identifying and authorizing users → Redirect URI:** `upside://auth`, with wildcard matching turned on. This
+     one entry covers every app, because each app signs in through `upside://auth/<applicationId>`.
    - **Expire user authorization tokens:** on. Upside refreshes tokens.
    - **Webhook:** off.
    - **Repository permissions:** Contents → Read-only. Releases need no other permission.
    - **Where can this app be installed:** only this account.
-3. Install the GitHub App on the organization, for all repositories or the app repositories.
+3. Install the GitHub App on the organization, for all repositories. New apps in the organization then need no further
+   change on GitHub. If you select repositories instead, add each new app's repository to the installation.
 4. Copy the Client ID and generate a client secret. Each app reads both from a git-ignored file
    (usually `local.properties`) at build time.
+
+### Apps with their own redirect URI
+
+Before version 0.3.0, each app signed in through its own redirect URI, `upside://<applicationId>/auth`. A GitHub App
+accepts up to 10 of them. This still works: keep the URI registered and set `redirectUri = RedirectUri.PER_APP` in the
+app's `UpsideConfig` when you update Upside to 0.3.0 or newer. To switch the app to the shared URI, leave `redirectUri` out,
+and remove the old URI from the GitHub App once nobody uses a version from before the switch.
 
 ## Checklist: set up auto-update through Upside
 
@@ -161,7 +173,7 @@ Follow these steps in the app repository. The app needs `minSdk` 26 or higher.
 
    Upside reads the latest published release only, so publish drafts after both uploads finish.
    The `--apk-name` must equal the APK's asset name on the release.
-8. **Redirect URI (private apps).** Add `upside://<applicationId>/auth` to the GitHub App.
+8. **Access (private apps).** The GitHub App must be installed on the app's repository.
 9. **Verify.** "Check now" must report the latest release. In a private app, sign in first. A
    private app built without credentials says "Updates are not set up in this build".
 
@@ -170,7 +182,7 @@ first release with Upside by hand, signed with the same key.
 
 The library manifest adds the permissions Upside needs (`INTERNET`, `REQUEST_INSTALL_PACKAGES`,
 `UPDATE_PACKAGES_WITHOUT_USER_ACTION`, `ENFORCE_UPDATE_OWNERSHIP`, `POST_NOTIFICATIONS`) and the
-activity that receives `upside://<applicationId>/auth`. On Android 13 and newer, Upside asks for
+activity that receives the redirect after sign-in. On Android 13 and newer, Upside asks for
 the notification permission if the app does not have it yet: a private app after sign-in, a public
 app when its main screen first opens. Without the permission, updates are announced only inside the
 app.

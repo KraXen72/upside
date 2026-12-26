@@ -100,14 +100,17 @@ internal class AuthActivity : Activity() {
     }
 }
 
-/** Receives `upside://<applicationId>/auth` from the browser and hands it to [AuthActivity]. */
+/** Receives the [RedirectUri] from the browser and hands it to [AuthActivity]. */
 internal class AuthRedirectActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        finish()
+
+        // other apps can start this activity with any data, or none
+        val redirect = intent.data?.takeIf { it.isHierarchical } ?: return
         val forward = Intent(this, AuthActivity::class.java)
-            .setData(intent.data)
+            .setData(redirect)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         startActivity(forward)
-        finish()
     }
 }

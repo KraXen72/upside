@@ -28,6 +28,8 @@ public data class UpsideConfig(
     val githubApiUrl: String = "https://api.github.com",
     /** Set to false when [repo] is public; everyone then gets updates without a GitHub account. */
     val requiresSignIn: Boolean = true,
+    /** Redirect URI that the GitHub App has registered for this app. */
+    val redirectUri: RedirectUri = RedirectUri.SHARED,
 ) {
     init {
         require(repo.count { it == '/' } == 1) { "repo must look like owner/name, was '$repo'" }
@@ -35,6 +37,18 @@ public data class UpsideConfig(
 
     internal val isConfigured: Boolean
         get() = !requiresSignIn || (githubClientId.isNotBlank() && githubClientSecret.isNotBlank())
+}
+
+/** Address that GitHub returns to after sign-in. The GitHub App must have it registered. */
+public enum class RedirectUri {
+    /**
+     * `upside://auth/<applicationId>`. The GitHub App registers `upside://auth` once, with wildcard
+     * matching, for any number of apps.
+     */
+    SHARED,
+
+    /** `upside://<applicationId>/auth`. The GitHub App registers one for each app, up to 10. */
+    PER_APP,
 }
 
 /** When Upside looks for new releases. "Check now" works in every mode. */

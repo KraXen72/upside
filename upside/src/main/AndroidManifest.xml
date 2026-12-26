@@ -20,6 +20,17 @@
             android:name="io.github.kraxen72.upside.AuthRedirectActivity"
             android:exported="true"
             android:theme="@android:style/Theme.NoDisplay">
+            <!-- RedirectUri.SHARED -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="auth"
+                    android:path="/${applicationId}"
+                    android:scheme="upside" />
+            </intent-filter>
+            <!-- RedirectUri.PER_APP; a filter of its own, because Android combines the hosts and paths within one -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

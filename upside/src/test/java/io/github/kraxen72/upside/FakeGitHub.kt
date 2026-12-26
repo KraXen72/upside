@@ -53,7 +53,15 @@ class FakeGitHub : Dispatcher() {
     var manifest: ManifestBuilder = ManifestBuilder()
     var manifestJson: String? = null
     var apkBytes: ByteArray = APK_BYTES
+
+    /** Ends an APK download after this many bytes, like a lost connection. */
+    var cutApkAfter: Int? = null
+    var supportsRanges = true
     var releaseStatus = 200
+
+    /** Runs while a token request is being answered. */
+    var onTokenRequest: () -> Unit = {}
+    var tokenStatus = 200
 
     /** Serves the release's public download links, which need no token. */
     var isPublic = false
@@ -86,7 +94,7 @@ class FakeGitHub : Dispatcher() {
         val path = request.path.orEmpty().substringBefore('?')
 
         if (path == "/login/oauth/access_token") return tokenResponse(request)
-        if (path.startsWith("/storage/")) return storageResponse(path)
+        if (path.startsWith("/storage/")) return storageResponse(path, request.getHeader("Range"))
         if (isPublic) publicResponse(path)?.let { return it }
         if (request.getHeader("Authorization") != "Bearer $validAccessToken") return MockResponse().setResponseCode(401)
 
@@ -130,13 +138,23 @@ class FakeGitHub : Dispatcher() {
         return JSONObject().put("tag_name", "v${manifest.versionName}").put("assets", assets)
     }
 
-    private fun storageResponse(path: String): MockResponse = when (path.substringAfterLast('/').toLong()) {
-        MANIFEST_ASSET_ID -> MockResponse().setBody(manifestJson ?: manifest.json())
-        APK_ASSET_ID -> MockResponse().setBody(Buffer().write(apkBytes))
-        else -> MockResponse().setResponseCode(404)
+    private fun storageResponse(path: String, range: String?): MockResponse =
+        when (path.substringAfterLast('/').toLong()) {
+            MANIFEST_ASSET_ID -> MockResponse().setBody(manifestJson ?: manifest.json())
+            APK_ASSET_ID -> apkResponse(range)
+            else -> MockResponse().setResponseCode(404)
+        }
+
+    private fun apkResponse(range: String?): MockResponse {
+        val offset = if (supportsRanges && range != null) range.removeSurrounding("bytes=", "-").toInt() else 0
+        val end = cutApkAfter?.let { offset + it } ?: apkBytes.size
+        val status = if (offset > 0) 206 else 200
+        return MockResponse().setResponseCode(status).setBody(Buffer().write(apkBytes.copyOfRange(offset, end)))
     }
 
     private fun tokenResponse(request: RecordedRequest): MockResponse {
+        onTokenRequest()
+        if (tokenStatus != 200) return MockResponse().setResponseCode(tokenStatus)
         val body = request.body.clone().readUtf8()
         if ("grant_type=refresh_token" in body && !refreshAccepted) {
             return json(JSONObject().put("error", "bad_refresh_token"))

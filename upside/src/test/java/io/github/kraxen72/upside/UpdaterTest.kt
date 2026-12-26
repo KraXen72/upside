@@ -1,5 +1,6 @@
 package io.github.kraxen72.upside
 
+import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.test.runTest
@@ -72,8 +73,7 @@ class UpdaterTest {
     }
 
     private fun signIn(accessExpiresAt: Long = 0) {
-        store.tokens = Tokens("access-1", accessExpiresAt, "refresh-1", 0)
-        store.account = "friend"
+        store.session = Session("friend", Tokens("access-1", accessExpiresAt, "refresh-1", 0))
     }
 
     // ---- check ---------------------------------------------------------------------------------
@@ -176,8 +176,8 @@ class UpdaterTest {
         val error = updater.check()
 
         assertNull(error)
-        assertEquals("access-2", store.tokens?.accessToken)
-        assertEquals(START_MILLIS + 8 * HOUR_MILLIS, store.tokens?.accessExpiresAt)
+        assertEquals("access-2", store.session?.tokens?.accessToken)
+        assertEquals(START_MILLIS + 8 * HOUR_MILLIS, store.session?.tokens?.accessExpiresAt)
         assertEquals(1, github.requestsTo("/login/oauth/access_token").size)
     }
 
@@ -191,7 +191,49 @@ class UpdaterTest {
         val error = updater.check()
 
         assertNull(error)
-        assertEquals("access-2", store.tokens?.accessToken)
+        assertEquals("access-2", store.session?.tokens?.accessToken)
+    }
+
+    @Test
+    fun `stays signed in when GitHub limits token requests for a while`() = runTest {
+        signIn(accessExpiresAt = START_MILLIS)
+        github.tokenStatus = 429
+        val updater = updater()
+
+        val error = updater.check()
+
+        assertEquals(UpsideError.Kind.NETWORK, error?.kind)
+        assertEquals("friend", updater.state.value.account)
+        assertEquals("refresh-1", store.session?.tokens?.refreshToken)
+    }
+
+    @Test
+    fun `keeps no token when the user signs out while it is being renewed`() = runTest {
+        signIn(accessExpiresAt = START_MILLIS)
+        val updater = updater()
+        github.onTokenRequest = { updater.signOut() }
+
+        updater.check()
+
+        assertNull(store.session)
+        assertFalse(updater.state.value.isSignedIn)
+    }
+
+    @Test
+    fun `moves a sign-in from an older version out of the backed-up preferences`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val preferences = context.getSharedPreferences("io.github.kraxen72.upside", Context.MODE_PRIVATE)
+        preferences.edit()
+            .putString("access_token", "access-1").putLong("access_expires_at", 5)
+            .putString("refresh_token", "refresh-1").putLong("refresh_expires_at", 6)
+            .putString("account", "friend")
+            .commit()
+
+        val session = Store(context).session
+
+        assertEquals(Session("friend", Tokens("access-1", 5, "refresh-1", 6)), session)
+        assertEquals(emptySet<String>(), preferences.all.keys)
+        assertEquals(session, Store(context).session)
     }
 
     @Test
@@ -204,7 +246,7 @@ class UpdaterTest {
         val error = updater.check()
 
         assertEquals(UpsideError.Kind.SESSION_EXPIRED, error?.kind)
-        assertNull(store.tokens)
+        assertNull(store.session)
         assertFalse(updater.state.value.isSignedIn)
     }
 
@@ -251,6 +293,50 @@ class UpdaterTest {
         assertEquals(UpsideError.Kind.INVALID_RELEASE, error?.kind)
         assertEquals(UpdateStatus.Available(github.manifest.build()), updater.state.value.update)
         assertEquals(emptyList<String>(), apkDir.list()?.toList())
+    }
+
+    @Test
+    fun `continues an interrupted download where it stopped`() = runTest {
+        signIn()
+        updater().run {
+            check()
+            github.cutApkAfter = 150_000
+            assertEquals(UpsideError.Kind.NETWORK, download()?.kind)
+        }
+        github.cutApkAfter = null
+        val restarted = updater()
+
+        val error = restarted.download()
+
+        assertNull(error)
+        assertTrue(APK_BYTES.contentEquals(restarted.readyApk()!!.second.readBytes()))
+        assertEquals("bytes=150000-", github.requestsTo("/storage/$APK_ASSET_ID").last().getHeader("Range"))
+    }
+
+    @Test
+    fun `starts over when the server can't continue a download`() = runTest {
+        val updater = publicUpdater()
+        updater.check()
+        github.cutApkAfter = 150_000
+        updater.download()
+        github.cutApkAfter = null
+        github.supportsRanges = false
+
+        val error = updater.download()
+
+        assertNull(error)
+        assertTrue(APK_BYTES.contentEquals(updater.readyApk()!!.second.readBytes()))
+    }
+
+    @Test
+    fun `refuses an update json too large to be one`() = runTest {
+        signIn()
+        github.manifestJson = " ".repeat(2 * 1024 * 1024)
+        val updater = updater()
+
+        val error = updater.check()
+
+        assertEquals(UpsideError(UpsideError.Kind.INVALID_RELEASE, "update.json is too large"), error)
     }
 
     @Test
@@ -387,15 +473,33 @@ class UpdaterTest {
         val state = authorizeUrl.getQueryParameter("state")
         val challenge = authorizeUrl.getQueryParameter("code_challenge")
 
-        val signedIn = updater.completeSignIn(Uri.parse("upside://$PACKAGE/auth?code=abc&state=$state"))
+        val signedIn = updater.completeSignIn(Uri.parse("upside://auth/$PACKAGE?code=abc&state=$state"))
 
         assertTrue(signedIn)
         assertEquals("friend", updater.state.value.account)
-        assertEquals("access-1", store.tokens?.accessToken)
+        assertEquals("access-1", store.session?.tokens?.accessToken)
         val tokenRequest = Uri.parse("?" + github.requestsTo("/login/oauth/access_token").single().body.readUtf8())
         assertEquals("abc", tokenRequest.getQueryParameter("code"))
-        assertEquals("upside://$PACKAGE/auth", tokenRequest.getQueryParameter("redirect_uri"))
+        assertEquals("upside://auth/$PACKAGE", authorizeUrl.getQueryParameter("redirect_uri"))
+        assertEquals("upside://auth/$PACKAGE", tokenRequest.getQueryParameter("redirect_uri"))
         assertEquals(challenge, s256(tokenRequest.getQueryParameter("code_verifier")!!))
+    }
+
+    @Test
+    fun `signs in through the app's own redirect URI when the app asks for it`() = runTest {
+        val perApp = UpsideConfig(
+            REPO, "client-id", "client-secret", notificationIcon = 0, redirectUri = RedirectUri.PER_APP,
+        )
+        val updater = updater(config = perApp)
+        val authorizeUrl = Uri.parse(updater.beginSignIn())
+        val state = authorizeUrl.getQueryParameter("state")
+
+        val signedIn = updater.completeSignIn(Uri.parse("upside://$PACKAGE/auth?code=abc&state=$state"))
+
+        assertTrue(signedIn)
+        val tokenRequest = Uri.parse("?" + github.requestsTo("/login/oauth/access_token").single().body.readUtf8())
+        assertEquals("upside://$PACKAGE/auth", authorizeUrl.getQueryParameter("redirect_uri"))
+        assertEquals("upside://$PACKAGE/auth", tokenRequest.getQueryParameter("redirect_uri"))
     }
 
     @Test
@@ -403,12 +507,23 @@ class UpdaterTest {
         val updater = updater()
         updater.beginSignIn()
 
-        val signedIn = updater.completeSignIn(Uri.parse("upside://$PACKAGE/auth?code=abc&state=forged"))
+        val signedIn = updater.completeSignIn(Uri.parse("upside://auth/$PACKAGE?code=abc&state=forged"))
 
         assertFalse(signedIn)
         assertEquals(UpsideError.Kind.SIGN_IN_FAILED, updater.state.value.error?.kind)
-        assertNull(store.tokens)
+        assertNull(store.session)
         assertTrue(github.requests.isEmpty())
+    }
+
+    @Test
+    fun `does not show the text of an error link that GitHub did not send`() = runTest {
+        val updater = updater()
+        updater.beginSignIn()
+
+        updater.completeSignIn(Uri.parse("upside://auth/$PACKAGE?error=x&error_description=Visit+evil.example"))
+
+        val expected = UpsideError(UpsideError.Kind.SIGN_IN_FAILED, "the sign-in response did not match the request")
+        assertEquals(expected, updater.state.value.error)
     }
 
     @Test
@@ -417,7 +532,7 @@ class UpdaterTest {
         val state = Uri.parse(updater.beginSignIn()).getQueryParameter("state")
 
         val signedIn = updater.completeSignIn(
-            Uri.parse("upside://$PACKAGE/auth?error=access_denied&error_description=denied&state=$state"),
+            Uri.parse("upside://auth/$PACKAGE?error=access_denied&error_description=denied&state=$state"),
         )
 
         assertFalse(signedIn)
@@ -433,7 +548,7 @@ class UpdaterTest {
         updater.signOut()
 
         assertFalse(updater.state.value.isSignedIn)
-        assertNull(store.tokens)
+        assertNull(store.session)
         assertEquals(CheckMode.NEVER, updater().state.value.checkMode)
     }
 

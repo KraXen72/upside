@@ -1,34 +1,63 @@
 package io.github.kraxen72.upside
 
 import android.content.Context
+import android.util.AtomicFile
 import androidx.core.content.edit
+import androidx.core.util.readText
+import androidx.core.util.writeText
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
-/** Upside's persisted state, in a private SharedPreferences file. */
+/** Upside's persisted state: a private SharedPreferences file, and files that stay out of Android backups. */
 internal class Store(context: Context) {
     private val prefs = context.getSharedPreferences("io.github.kraxen72.upside", Context.MODE_PRIVATE)
     private val dailyCheckMarker = File(context.noBackupFilesDir, "upside-daily-check")
 
-    var tokens: Tokens?
-        get() {
-            val access = prefs.getString(ACCESS_TOKEN, null) ?: return null
-            return Tokens(
-                accessToken = access,
-                accessExpiresAt = prefs.getLong(ACCESS_EXPIRES_AT, 0),
-                refreshToken = prefs.getString(REFRESH_TOKEN, null),
-                refreshExpiresAt = prefs.getLong(REFRESH_EXPIRES_AT, 0),
-            )
-        }
-        set(value) = prefs.edit {
-            putString(ACCESS_TOKEN, value?.accessToken)
-            putLong(ACCESS_EXPIRES_AT, value?.accessExpiresAt ?: 0)
-            putString(REFRESH_TOKEN, value?.refreshToken)
-            putLong(REFRESH_EXPIRES_AT, value?.refreshExpiresAt ?: 0)
+    // the tokens open private repositories, so a backup must not contain them
+    private val sessionFile = AtomicFile(File(context.noBackupFilesDir, "upside-session"))
+
+    init {
+        moveSessionOutOfPreferences()
+    }
+
+    /** The signed-in account, or null when signed out. */
+    var session: Session?
+        @Synchronized get() = try {
+            Session.fromJson(sessionFile.readText())
+        } catch (e: IOException) {
+            null
+        } catch (e: JSONException) {
+            null
         }
 
-    var account: String?
-        get() = prefs.getString(ACCOUNT, null)
-        set(value) = prefs.edit { putString(ACCOUNT, value) }
+        @Synchronized set(value) {
+            if (value == null) sessionFile.delete() else sessionFile.writeText(value.toJson())
+        }
+
+    /** Replaces the tokens of [renewed]. Returns false when the user signed out or in again meanwhile. */
+    @Synchronized
+    fun renewTokens(renewed: Session, tokens: Tokens): Boolean {
+        if (session != renewed) return false
+        session = renewed.copy(tokens = tokens)
+        return true
+    }
+
+    /** Upside kept the session in the preferences before version 0.3.0. */
+    private fun moveSessionOutOfPreferences() {
+        val accessToken = prefs.getString(ACCESS_TOKEN, null) ?: return
+        val tokens = Tokens(
+            accessToken = accessToken,
+            accessExpiresAt = prefs.getLong(ACCESS_EXPIRES_AT, 0),
+            refreshToken = prefs.getString(REFRESH_TOKEN, null),
+            refreshExpiresAt = prefs.getLong(REFRESH_EXPIRES_AT, 0),
+        )
+        session = Session(prefs.getString(ACCOUNT, null).orEmpty(), tokens)
+        prefs.edit {
+            listOf(ACCESS_TOKEN, ACCESS_EXPIRES_AT, REFRESH_TOKEN, REFRESH_EXPIRES_AT, ACCOUNT).forEach(::remove)
+        }
+    }
 
     var signInPrompted: Boolean
         get() = prefs.getBoolean(SIGN_IN_PROMPTED, false)
@@ -100,14 +129,6 @@ internal class Store(context: Context) {
             putString(AUTH_VERIFIER, value?.second)
         }
 
-    fun clearSession() = prefs.edit {
-        remove(ACCESS_TOKEN)
-        remove(ACCESS_EXPIRES_AT)
-        remove(REFRESH_TOKEN)
-        remove(REFRESH_EXPIRES_AT)
-        remove(ACCOUNT)
-    }
-
     private companion object {
         const val ACCESS_TOKEN = "access_token"
         const val ACCESS_EXPIRES_AT = "access_expires_at"
@@ -126,6 +147,30 @@ internal class Store(context: Context) {
         const val PENDING_URL = "pending_url"
         const val AUTH_STATE = "auth_state"
         const val AUTH_VERIFIER = "auth_verifier"
+    }
+}
+
+/** A GitHub sign-in: the login name and its tokens. */
+internal data class Session(val account: String, val tokens: Tokens) {
+    fun toJson(): String = JSONObject()
+        .put("account", account)
+        .put("accessToken", tokens.accessToken)
+        .put("accessExpiresAt", tokens.accessExpiresAt)
+        .put("refreshToken", tokens.refreshToken)
+        .put("refreshExpiresAt", tokens.refreshExpiresAt)
+        .toString()
+
+    companion object {
+        fun fromJson(json: String): Session {
+            val root = JSONObject(json)
+            val tokens = Tokens(
+                accessToken = root.getString("accessToken"),
+                accessExpiresAt = root.getLong("accessExpiresAt"),
+                refreshToken = root.optString("refreshToken").ifEmpty { null },
+                refreshExpiresAt = root.getLong("refreshExpiresAt"),
+            )
+            return Session(root.getString("account"), tokens)
+        }
     }
 }
 

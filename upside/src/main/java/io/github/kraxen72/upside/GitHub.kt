@@ -81,9 +81,10 @@ internal class GitHub(
      * Opens a release asset's bytes. The caller closes the connection's stream.
      *
      * GitHub redirects asset downloads to a signed storage URL. The redirect is followed manually
-     * so the user's token never reaches the storage host.
+     * so the user's token never reaches the storage host. With an [offset] the storage host sends
+     * only the bytes from there on, with status 206.
      */
-    fun openAsset(repo: String, assetId: Long, token: String): HttpURLConnection {
+    fun openAsset(repo: String, assetId: Long, token: String, offset: Long = 0): HttpURLConnection {
         val connection = open("$apiBase/repos/$repo/releases/assets/$assetId", token)
         connection.setRequestProperty("Accept", "application/octet-stream")
         connection.instanceFollowRedirects = false
@@ -95,6 +96,7 @@ internal class GitHub(
             val storage = target.openConnection() as HttpURLConnection
             storage.connectTimeout = TIMEOUT_MILLIS
             storage.readTimeout = TIMEOUT_MILLIS
+            storage.startAt(offset)
             storage.checkStatus()
             return storage
         }
@@ -130,9 +132,10 @@ internal class GitHub(
         throw IOException("too many redirects for the latest release of $repo")
     }
 
-    /** Opens an asset of a public release. The caller closes the connection's stream. */
-    fun openPublicAsset(url: URL): HttpURLConnection {
+    /** Opens an asset of a public release, from [offset] on. The caller closes the connection's stream. */
+    fun openPublicAsset(url: URL, offset: Long = 0): HttpURLConnection {
         val connection = open(url.toString())
+        connection.startAt(offset)
         connection.checkStatus()
         return connection
     }
@@ -181,6 +184,10 @@ internal class GitHub(
             connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
         }
         return connection
+    }
+
+    private fun HttpURLConnection.startAt(offset: Long) {
+        if (offset > 0) setRequestProperty("Range", "bytes=$offset-")
     }
 
     private fun HttpURLConnection.redirectTarget(): URL {
