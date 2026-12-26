@@ -5,10 +5,11 @@ It serves one repository whose latest release holds ``APK`` and the ``update.jso
 ``upside_manifest.py`` writes for it. Sign-in shows an "Authorize" link like GitHub's page and
 checks the PKCE verifier; asset downloads redirect to ``/storage/...`` like GitHub's. With
 ``--public`` the repository's download links also work without a token, like a public repository's.
+``--abi-apks`` adds APKs for single processor types to the release.
 
 Usage::
 
-    tools/fake_github.py sample/build/outputs/apk/debug/sample-debug-v2.apk --repo friends/sample
+    tools/fake_github.py build/e2e/sample-universal-debug.apk --repo friends/sample
 
 The sample app reaches it at http://10.0.2.2:8765 from the emulator.
 """
@@ -28,21 +29,22 @@ from urllib.parse import parse_qs, urlencode, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from upside_manifest import build_manifest  # noqa: E402
 
-MANIFEST_ASSET_ID = 1
-APK_ASSET_ID = 2
+MANIFEST_NAME = "update.json"
 LOGIN = "friend"
 
 
 class FakeGitHub:
     """State shared by all requests: the release and the sign-ins in progress."""
 
-    def __init__(self, apk: Path, repo: str, changelog: str, public: bool = False):
+    def __init__(self, apk: Path, abi_apks: list[Path], repo: str, changelog: str, public: bool = False):
         self.repo = repo
         self.public = public
-        self.apk_name = f"sample-{apk.stem}.apk"
-        self.apk_bytes = apk.read_bytes()
-        manifest = build_manifest(apk, self.apk_name, changelog)
-        self.manifest_bytes = json.dumps(manifest, indent=2).encode()
+        manifest = build_manifest(apk, apk.name, changelog, abi_apks)
+        # an asset's position in this list is its ID
+        self.assets: list[tuple[str, bytes]] = [
+            (MANIFEST_NAME, json.dumps(manifest, indent=2).encode()),
+            *((file.name, file.read_bytes()) for file in [apk, *abi_apks]),
+        ]
         self.version_name = manifest["versionName"]
         self.codes: dict[str, str] = {}  # authorization code -> PKCE challenge
         self.tokens: set[str] = set()
@@ -51,8 +53,8 @@ class FakeGitHub:
         return {
             "tag_name": f"v{self.version_name}",
             "assets": [
-                {"id": MANIFEST_ASSET_ID, "name": "update.json", "size": len(self.manifest_bytes)},
-                {"id": APK_ASSET_ID, "name": self.apk_name, "size": len(self.apk_bytes)},
+                {"id": asset_id, "name": name, "size": len(content)}
+                for asset_id, (name, content) in enumerate(self.assets)
             ],
         }
 
@@ -70,10 +72,10 @@ def make_handler(github: FakeGitHub) -> type[BaseHTTPRequestHandler]:
 
             if url.path == "/login/oauth/authorize":
                 return self.authorize_page(query)
-            if url.path == f"/storage/{MANIFEST_ASSET_ID}":
-                return self.send(200, github.manifest_bytes, "application/json")
-            if url.path == f"/storage/{APK_ASSET_ID}":
-                return self.send(200, github.apk_bytes, "application/vnd.android.package-archive")
+            if url.path.startswith("/storage/"):
+                name, content = github.assets[int(url.path.removeprefix("/storage/"))]
+                print(f"Sending {name}", flush=True)
+                return self.send(200, content, "application/octet-stream")
             if github.public and url.path.startswith(f"/{github.repo}/releases/"):
                 return self.public_download(url.path.removeprefix(f"/{github.repo}/releases/"))
 
@@ -152,14 +154,17 @@ def make_handler(github: FakeGitHub) -> type[BaseHTTPRequestHandler]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("apk", type=Path, help="the APK the latest release offers")
+    parser.add_argument("apk", type=Path, help="the universal APK the latest release offers")
+    parser.add_argument(
+        "--abi-apks", type=Path, nargs="+", default=[], metavar="APK", help="its APKs for one processor type each"
+    )
     parser.add_argument("--repo", default="friends/sample")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--changelog", default="## Changes\n- Something new\n- A fixed bug")
     parser.add_argument("--public", action="store_true", help="serve the release without sign-in")
     args = parser.parse_args()
 
-    github = FakeGitHub(args.apk, args.repo, args.changelog, args.public)
+    github = FakeGitHub(args.apk, args.abi_apks, args.repo, args.changelog, args.public)
     server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(github))
     print(f"Fake GitHub on port {args.port}: {args.repo} {github.version_name}", flush=True)
     server.serve_forever()

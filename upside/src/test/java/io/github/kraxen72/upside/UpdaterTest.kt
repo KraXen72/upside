@@ -50,6 +50,7 @@ class UpdaterTest {
         installedVersion: Long = INSTALLED_VERSION,
         sdkInt: Int = 34,
         config: UpsideConfig = UpsideConfig(REPO, "client-id", "client-secret", notificationIcon = 0),
+        abi: String = "arm64-v8a",
     ): Updater {
         val verifier = ApkVerifier(
             readArchive = { _ -> archiveSigners?.let { PackageIdentity(PACKAGE, github.manifest.versionCode, it) } },
@@ -57,7 +58,7 @@ class UpdaterTest {
         )
         return Updater(
             config = config,
-            app = AppInfo(PACKAGE, "App", "1.0.0", installedVersion, sdkInt),
+            app = AppInfo(PACKAGE, "App", "1.0.0", installedVersion, sdkInt, abi),
             store = store,
             github = github.client { clock },
             verifier = verifier,
@@ -391,6 +392,102 @@ class UpdaterTest {
 
         assertEquals(UpdateStatus.Available(github.manifest.build()), updater.state.value.update)
         assertEquals(emptyList<String>(), apkDir.list()?.toList())
+    }
+
+    // ---- processor types -----------------------------------------------------------------------
+
+    private fun Updater.readyBytes(): ByteArray = readyApk()!!.second.readBytes()
+
+    @Test
+    fun `downloads only the APK for this phone's processor`() = runTest {
+        signIn()
+        github.manifest = ManifestBuilder(abis = listOf("armeabi-v7a", "arm64-v8a"))
+        val updater = updater(abi = "arm64-v8a")
+        updater.check()
+
+        val size = updater.pendingApkSize
+        val error = updater.download()
+
+        assertNull(error)
+        assertEquals(ABI_APK_BYTES.size.toLong(), size)
+        assertTrue(ABI_APK_BYTES.contentEquals(updater.readyBytes()))
+        assertTrue(github.requestsTo("/storage/$APK_ASSET_ID").isEmpty())
+    }
+
+    @Test
+    fun `downloads the universal APK when no other one is made for this phone's processor`() = runTest {
+        signIn()
+        github.manifest = ManifestBuilder(abis = listOf("armeabi-v7a"))
+        val updater = updater(abi = "arm64-v8a")
+        updater.check()
+
+        val error = updater.download()
+
+        assertNull(error)
+        assertTrue(APK_BYTES.contentEquals(updater.readyBytes()))
+    }
+
+    @Test
+    fun `falls back to the universal APK when a private release lacks the one for this processor`() = runTest {
+        signIn()
+        github.manifest = ManifestBuilder(abis = listOf("arm64-v8a"))
+        github.hasAbiApks = false
+        val updater = updater()
+
+        val checkError = updater.check()
+        val downloadError = updater.download()
+
+        assertNull(checkError)
+        assertNull(downloadError)
+        assertTrue(APK_BYTES.contentEquals(updater.readyBytes()))
+    }
+
+    @Test
+    fun `falls back to the universal APK when a public release lacks the one for this processor`() = runTest {
+        github.manifest = ManifestBuilder(abis = listOf("arm64-v8a"))
+        github.hasAbiApks = false
+        val updater = publicUpdater()
+        updater.check()
+
+        val error = updater.download()
+
+        assertNull(error)
+        assertNull(updater.state.value.error)
+        assertTrue(APK_BYTES.contentEquals(updater.readyBytes()))
+    }
+
+    @Test
+    fun `continues with the universal APK after the one for this processor was invalid`() = runTest {
+        signIn()
+        github.manifest = ManifestBuilder(abis = listOf("arm64-v8a"))
+        github.abiApkBytes = ABI_APK_BYTES.reversedArray()
+        updater().run {
+            check()
+            github.cutApkAfter = 150_000
+            assertEquals(UpsideError.Kind.NETWORK, download()?.kind)
+        }
+        github.cutApkAfter = null
+        val restarted = updater()
+        restarted.check()
+
+        val error = restarted.download()
+
+        assertNull(error)
+        assertTrue(APK_BYTES.contentEquals(restarted.readyBytes()))
+        assertEquals(1, github.requestsTo("/storage/$ABI_APK_ASSET_ID").size)
+        assertEquals("bytes=150000-", github.requestsTo("/storage/$APK_ASSET_ID").last().getHeader("Range"))
+    }
+
+    @Test
+    fun `forgets the update for another processor that a backup brought to this phone`() = runTest {
+        signIn()
+        github.manifest = ManifestBuilder(abis = listOf("armeabi-v7a", "arm64-v8a"))
+        updater(abi = "armeabi-v7a").check()
+
+        val onNewPhone = updater(abi = "arm64-v8a")
+
+        assertEquals(UpdateStatus.Idle, onNewPhone.state.value.update)
+        assertNull(store.pending)
     }
 
     // ---- public repository ---------------------------------------------------------------------

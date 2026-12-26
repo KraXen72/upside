@@ -58,7 +58,8 @@ sequenceDiagram
 2. **Check.** Once a day (or when the app opens, or only on "Check now"), Upside reads
    `update.json` from the repository's latest release.
 3. **Download.** On an unmetered network Upside downloads the APK right away. On a metered network
-   it posts "Update available, tap to download".
+   it posts "Update available, tap to download". If the release has an APK for the phone's processor type, Upside
+   picks that one, see [Smaller downloads for large apps](#smaller-downloads-for-large-apps).
 4. **Verify.** The APK must match the SHA-256 in `update.json`, be the same app with the announced
    version, and be signed with the certificate named in `update.json` and by the installed app.
 5. **Install.** "Update ready, tap to install" starts a `PackageInstaller` session. If the app may
@@ -172,8 +173,9 @@ Follow these steps in the app repository. The app needs `minSdk` 26 or higher.
    gh release create v1.2.0 my-app-1.2.0.apk update.json --notes-file notes.md
    ```
 
-   Upside reads the latest published release only, so publish drafts after both uploads finish.
-   The `--apk-name` must equal the APK's asset name on the release.
+   Upside reads the latest published release only, so publish drafts after all uploads finish.
+   The `--apk-name` must equal the APK's asset name on the release. For an app above roughly 50 MB, also set up
+   [smaller downloads](#smaller-downloads-for-large-apps).
 8. **Access (private apps).** The GitHub App must be installed on the app's repository.
 9. **Verify.** "Check now" must report the latest release. In a private app, sign in first. A
    private app built without credentials says "Updates are not set up in this build".
@@ -188,6 +190,41 @@ the notification permission if the app does not have it yet: a private app after
 app when its main screen first opens. Without the permission, updates are announced only inside the
 app.
 
+## Smaller downloads for large apps
+
+An APK contains the app's native libraries once for each processor type (ABI) it supports. An app with large native
+libraries can publish an additional APK for each type. Upside then downloads the one for the phone's processor by
+itself; the user sees no difference except a smaller download.
+
+1. Build the APKs, in the `android` block of the app's `build.gradle.kts`:
+
+   ```kotlin
+   splits {
+       abi {
+           isEnable = true
+           isUniversalApk = true
+           reset()
+           include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+       }
+   }
+   ```
+
+   All APKs of a release must have the same version code, which is the default.
+2. Pass them to `upside_manifest.py` after `--abi-apks`. The first APK stays the universal one. The script reads the
+   processor type from each APK, and takes its file name as the asset name:
+
+   ```sh
+   python3 scripts/upside_manifest.py my-app-1.2.0.apk \
+       --abi-apks my-app-1.2.0-arm64-v8a.apk my-app-1.2.0-armeabi-v7a.apk \
+       --changelog-file notes.md -o update.json
+   ```
+
+3. Upload all of these APKs and `update.json` to the release.
+
+Upside downloads the universal APK when the release has no APK for the phone's preferred processor type, or when that
+APK is missing or fails verification. Installed copies with Upside 0.3.0 or older always download the universal APK, so
+keep it on every release.
+
 ## Release manifest (`update.json`)
 
 ```json
@@ -199,7 +236,10 @@ app.
   "minSdk": 33,
   "apk": { "name": "mast-1.10.0.apk", "size": 12345678, "sha256": "…" },
   "signerSha256": "…",
-  "changelog": "markdown"
+  "changelog": "markdown",
+  "apksByAbi": {
+    "arm64-v8a": { "name": "mast-1.10.0-arm64-v8a.apk", "size": 5678901, "sha256": "…" }
+  }
 }
 ```
 
@@ -207,7 +247,8 @@ app.
 | --- | --- |
 | `schema` | Format version; clients reject versions they do not know |
 | `applicationId`, `versionCode`, `versionName`, `minSdk` | From the APK; clients offer the release only when `versionCode` is higher than the installed one and the device runs at least `minSdk` |
-| `apk.name`, `apk.size`, `apk.sha256` | The APK's asset name on the release, its size in bytes and its SHA-256 (lowercase hex) |
+| `apk.name`, `apk.size`, `apk.sha256` | The universal APK's asset name on the release, its size in bytes and its SHA-256 (lowercase hex) |
+| `apksByAbi` | Optional: APKs for one processor type each, by Android ABI name, with the same fields as `apk` |
 | `signerSha256` | SHA-256 of the signing certificate (lowercase hex; colons are accepted) |
 | `changelog` | Release notes in Markdown; the dialogs show them as plain text |
 
@@ -239,12 +280,17 @@ The `sample` app and `tools/fake_github.py` run the whole flow locally: sign-in 
 Tab, check, download, verification, the install permission and the install itself.
 
 1. Build the installed version and the update:
-   `./gradlew :sample:assembleDebug -Psample.versionCode=2`, copy
-   `sample/build/outputs/apk/debug/sample-debug.apk` to `build/e2e/sample-v2.apk`, then build
-   again without the property and install that APK with `adb install`.
-2. Serve the update: `tools/fake_github.py build/e2e/sample-v2.apk`. The emulator reaches it at
-   `http://10.0.2.2:8765`, the address the sample app uses.
+   `./gradlew :sample:assembleDebug -Psample.versionCode=2`, copy the APKs in
+   `sample/build/outputs/apk/debug` to `build/e2e`, then build again without the property and
+   install the new `sample-universal-debug.apk` with `adb install`.
+2. Serve the update: `tools/fake_github.py build/e2e/sample-universal-debug.apk`. The emulator
+   reaches it at `http://10.0.2.2:8765`, the address the sample app uses. To also offer the APKs for
+   single processor types, add `--abi-apks build/e2e/sample-{arm64-v8a,armeabi-v7a,x86,x86_64}-debug.apk`.
+   The server prints the name of each file it sends.
 3. Open the sample, sign in ("Authorize" on the fake page), and tap "Check now", then "Install".
+
+To use a phone over USB, add `-Psample.githubUrl=http://127.0.0.1:8765` to both builds and run
+`adb reverse tcp:8765 tcp:8765`.
 
 To try a public app, add `-Psample.public=true` to both builds and `--public` to
 `tools/fake_github.py`. The sample then has no sign-in.

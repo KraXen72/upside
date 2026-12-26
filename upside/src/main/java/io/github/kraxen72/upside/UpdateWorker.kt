@@ -62,11 +62,11 @@ internal class Notifier(private val context: Context, private val config: Upside
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    fun showAvailable(manifest: UpdateManifest) {
+    fun showAvailable(manifest: UpdateManifest, apkSize: Long) {
         val appName = Upside.state.value.appName
         val intent = Intent(context, DownloadReceiver::class.java)
         val tap = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-        val size = Formatter.formatShortFileSize(context, manifest.apkSize)
+        val size = Formatter.formatShortFileSize(context, apkSize)
         show(
             title = context.getString(R.string.upside_notification_available, appName, manifest.versionName),
             text = context.getString(R.string.upside_notification_tap_download, size),

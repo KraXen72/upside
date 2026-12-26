@@ -39,7 +39,8 @@ without changing the app-facing API.
 ## Update flow
 
 1. Check (see modes) reads the latest release's `update.json` with the friend's token.
-2. Unmetered network: download in the background. Metered: notify only; download on tap.
+2. Unmetered network: download in the background. Metered: notify only; download on tap. The APK
+   for the phone's processor type is used if the release has one, else the universal APK.
 3. Ready: notification "Update ready, tap to install", or a snackbar/dialog if the app is opened
    first. The dialog shows the changelog and offers "Skip this version".
 4. Install permission: if `canRequestPackageInstalls()` is false, Upside shows `"Toggle this switch to get updates for <App>"` and opens `ACTION_MANAGE_UNKNOWN_APP_SOURCES` for the app. On return it resumes the install.
@@ -72,9 +73,15 @@ Release asset next to the APK; language-agnostic so other clients can implement 
   "minSdk": 33,
   "apk": { "name": "mast-1.10.0.apk", "size": 12345678, "sha256": "…" },
   "signerSha256": "…",
-  "changelog": "markdown"
+  "changelog": "markdown",
+  "apksByAbi": {
+    "arm64-v8a": { "name": "mast-1.10.0-arm64-v8a.apk", "size": 5678901, "sha256": "…" }
+  }
 }
 ```
+
+`apk` is the universal APK. The optional `apksByAbi` lists smaller ones for a single processor type
+each, by Android ABI name. Clients that do not know the field use `apk`.
 
 The client checks sha256 and the signing certificate before installing.
 

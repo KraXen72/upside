@@ -27,6 +27,16 @@ android {
         buildConfigField("boolean", "PUBLIC_REPO", "$samplePublic")
     }
 
+    // one APK per processor type next to the universal one; Compose brings native libraries for all four
+    splits {
+        abi {
+            isEnable = true
+            isUniversalApk = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

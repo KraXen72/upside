@@ -15,9 +15,13 @@ const val PACKAGE = "com.example.app"
 val SIGNER = "aa".repeat(32)
 const val MANIFEST_ASSET_ID = 1L
 const val APK_ASSET_ID = 2L
+const val ABI_APK_ASSET_ID = 3L
 
 /** Bytes standing in for an APK; [ApkVerifier] is given a fake archive reader in tests. */
 val APK_BYTES: ByteArray = ByteArray(200_000) { (it % 251).toByte() }
+
+/** Stands in for the APK of a single processor type. */
+val ABI_APK_BYTES: ByteArray = ByteArray(80_000) { (it % 241).toByte() }
 
 fun sha256(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -30,11 +34,19 @@ data class ManifestBuilder(
     val minSdk: Int = 28,
     val apkSize: Long = APK_BYTES.size.toLong(),
     val apkSha256: String = sha256(APK_BYTES),
+    /** Processor types with an APK of their own. */
+    val abis: List<String> = emptyList(),
 ) {
     val apkName: String get() = "app-$versionName.apk"
 
+    fun abiApkName(abi: String) = "app-$versionName-$abi.apk"
+
     fun build(): UpdateManifest = UpdateManifest(
-        applicationId, versionCode, versionName, minSdk, apkName, apkSize, apkSha256, SIGNER, "## Changes\n- faster",
+        applicationId, versionCode, versionName, minSdk,
+        ReleaseApk(apkName, apkSize, apkSha256), SIGNER, "## Changes\n- faster",
+        apksByAbi = abis.associateWith { abi ->
+            ReleaseApk(abiApkName(abi), ABI_APK_BYTES.size.toLong(), sha256(ABI_APK_BYTES))
+        },
     )
 
     fun json(): String = build().toJson()
@@ -53,6 +65,10 @@ class FakeGitHub : Dispatcher() {
     var manifest: ManifestBuilder = ManifestBuilder()
     var manifestJson: String? = null
     var apkBytes: ByteArray = APK_BYTES
+    var abiApkBytes: ByteArray = ABI_APK_BYTES
+
+    /** False when the APKs that `update.json` lists for single processor types are not on the release. */
+    var hasAbiApks = true
 
     /** Ends an APK download after this many bytes, like a lost connection. */
     var cutApkAfter: Int? = null
@@ -104,6 +120,7 @@ class FakeGitHub : Dispatcher() {
                 if (releaseStatus == 200) json(release()) else MockResponse().setResponseCode(releaseStatus)
             "/repos/$REPO/releases/assets/$MANIFEST_ASSET_ID",
             "/repos/$REPO/releases/assets/$APK_ASSET_ID",
+            "/repos/$REPO/releases/assets/$ABI_APK_ASSET_ID",
             -> MockResponse().setResponseCode(302).setHeader("Location", "/storage/${path.substringAfterLast('/')}")
             else -> MockResponse().setResponseCode(404)
         }
@@ -124,32 +141,39 @@ class FakeGitHub : Dispatcher() {
         val assetName = path.substringAfterLast('/')
         return when {
             assetName == "update.json" && hasManifestAsset -> redirect("/storage/$MANIFEST_ASSET_ID")
-            assetName.endsWith(".apk") -> redirect("/storage/$APK_ASSET_ID")
+            assetName in abiApkNames() -> redirect("/storage/$ABI_APK_ASSET_ID")
+            assetName == manifest.apkName -> redirect("/storage/$APK_ASSET_ID")
             else -> MockResponse().setResponseCode(404)
         }
     }
 
     private fun redirect(location: String) = MockResponse().setResponseCode(302).setHeader("Location", location)
 
+    private fun abiApkNames(): List<String> = if (hasAbiApks) manifest.abis.map(manifest::abiApkName) else emptyList()
+
     private fun release(): JSONObject {
         val assets = JSONArray()
             .put(JSONObject().put("id", MANIFEST_ASSET_ID).put("name", "update.json").put("size", 500))
             .put(JSONObject().put("id", APK_ASSET_ID).put("name", manifest.apkName).put("size", apkBytes.size))
+        abiApkNames().forEach { name ->
+            assets.put(JSONObject().put("id", ABI_APK_ASSET_ID).put("name", name).put("size", abiApkBytes.size))
+        }
         return JSONObject().put("tag_name", "v${manifest.versionName}").put("assets", assets)
     }
 
     private fun storageResponse(path: String, range: String?): MockResponse =
         when (path.substringAfterLast('/').toLong()) {
             MANIFEST_ASSET_ID -> MockResponse().setBody(manifestJson ?: manifest.json())
-            APK_ASSET_ID -> apkResponse(range)
+            APK_ASSET_ID -> apkResponse(apkBytes, range)
+            ABI_APK_ASSET_ID -> apkResponse(abiApkBytes, range)
             else -> MockResponse().setResponseCode(404)
         }
 
-    private fun apkResponse(range: String?): MockResponse {
+    private fun apkResponse(bytes: ByteArray, range: String?): MockResponse {
         val offset = if (supportsRanges && range != null) range.removeSurrounding("bytes=", "-").toInt() else 0
-        val end = cutApkAfter?.let { offset + it } ?: apkBytes.size
+        val end = minOf(bytes.size, cutApkAfter?.let { offset + it } ?: bytes.size)
         val status = if (offset > 0) 206 else 200
-        return MockResponse().setResponseCode(status).setBody(Buffer().write(apkBytes.copyOfRange(offset, end)))
+        return MockResponse().setResponseCode(status).setBody(Buffer().write(bytes.copyOfRange(offset, end)))
     }
 
     private fun tokenResponse(request: RecordedRequest): MockResponse {

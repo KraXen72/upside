@@ -36,9 +36,7 @@ class UpdateManifestTest {
                 versionCode = 1_010_000,
                 versionName = "1.10.0",
                 minSdk = 33,
-                apkName = "mast-1.10.0.apk",
-                apkSize = 12_345_678,
-                apkSha256 = apkSha,
+                apk = ReleaseApk("mast-1.10.0.apk", size = 12_345_678, sha256 = apkSha),
                 signerSha256 = "ab".repeat(32),
                 changelog = "- fixes",
             ),
@@ -109,12 +107,23 @@ class ApkVerifierTest {
 
 @RunWith(RobolectricTestRunner::class)
 class GeneratedManifestTest {
-    /** `tools/upside_manifest.py` output for a real Mast release APK. */
-    private val generated = javaClass.classLoader!!.getResource("generated-update.json")!!.readText()
+    private fun resource(name: String) = javaClass.classLoader!!.getResource(name)!!.readText()
 
+    /** `tools/upside_manifest.py` output for the universal and per-processor APKs of the sample app. */
+    @Test
+    fun `reads the APKs for single processor types and stores them unchanged`() {
+        val manifest = UpdateManifest.parse(resource("generated-update-abis.json"))
+
+        assertEquals("sample-universal-debug.apk", manifest.apk.name)
+        assertEquals("sample-arm64-v8a-debug.apk", manifest.apksByAbi["arm64-v8a"]?.name)
+        assertEquals(setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"), manifest.apksByAbi.keys)
+        assertEquals(manifest, UpdateManifest.parse(manifest.toJson()))
+    }
+
+    /** `tools/upside_manifest.py` output for a real Mast release APK. */
     @Test
     fun `reads what the release script writes`() {
-        val manifest = UpdateManifest.parse(generated)
+        val manifest = UpdateManifest.parse(resource("generated-update.json"))
 
         assertEquals("io.github.kraxen72.mast", manifest.applicationId)
         assertEquals(1_009_001L, manifest.versionCode)

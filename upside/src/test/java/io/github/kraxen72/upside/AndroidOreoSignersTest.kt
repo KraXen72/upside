@@ -33,7 +33,7 @@ class AndroidOreoSignersTest {
         packages.setPackageArchiveInfo(apk.path, packageInfo(version = 2, certificate = downloadedCertificate))
 
         val signer = ApkVerifier.sha256Hex(downloadedCertificate.toByteArray())
-        val manifest = UpdateManifest(context.packageName, 2, "2.0", 26, "app.apk", 1, "", signer, "")
+        val manifest = UpdateManifest(context.packageName, 2, "2.0", 26, ReleaseApk("app.apk", 1, ""), signer, "")
         return ApkVerifier.forContext(context).check(apk, manifest)
     }
 

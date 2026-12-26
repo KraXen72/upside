@@ -30,6 +30,8 @@ internal data class AppInfo(
     val versionName: String,
     val versionCode: Long,
     val sdkInt: Int = Build.VERSION.SDK_INT,
+    /** The processor type (ABI) this phone prefers, such as `arm64-v8a`. */
+    val abi: String = Build.SUPPORTED_ABIS.first(),
 )
 
 /**
@@ -151,6 +153,9 @@ internal class Updater(
 
     // ---- check ---------------------------------------------------------------------------------
 
+    /** Size in bytes of the APK that [download] fetches for the pending update. */
+    val pendingApkSize: Long? get() = store.pending?.downloads?.first()?.apk?.size
+
     /** Looks for a newer release. Returns the failure, or null on success. */
     suspend fun check(): UpsideError? = mutex.withLock {
         withContext(Dispatchers.IO) {
@@ -187,13 +192,37 @@ internal class Updater(
             throw IncompatibleException(manifest.minSdk)
         }
 
-        val apk = release.findApk(manifest)
-        if (store.pending?.manifest != manifest) clearPending()
-        store.pending = PendingUpdate(manifest, apk)
+        val known = store.pending?.takeIf { it.manifest == manifest }
+        // the known downloads no longer contain an APK that was missing or invalid
+        val abis = known?.downloads?.map { it.abi } ?: suitableAbis(manifest)
+        val downloads = findDownloads(release, manifest, abis)
+        if (known == null) clearPending()
+        store.pending = PendingUpdate(manifest, downloads)
     }
 
-    /** The latest release's `update.json`, and how to find the APK it describes. */
-    private class LatestRelease(val manifestJson: String, val findApk: (UpdateManifest) -> ApkSource)
+    /**
+     * The release's APKs to try on this phone, best first; null stands for the universal APK.
+     *
+     * Only the phone's preferred ABI counts. A 64-bit phone can also run a 32-bit APK, but the
+     * universal APK serves it better.
+     */
+    private fun suitableAbis(manifest: UpdateManifest): List<String?> =
+        if (app.abi in manifest.apksByAbi) listOf(app.abi, null) else listOf(null)
+
+    /** Locates the APKs for [abis], leaving out one for a single ABI that the release lacks. */
+    private fun findDownloads(release: LatestRelease, manifest: UpdateManifest, abis: List<String?>): List<ApkDownload> =
+        abis.mapNotNull { abi ->
+            val apk = if (abi == null) manifest.apk else manifest.apksByAbi.getValue(abi)
+            try {
+                ApkDownload(abi, apk, release.findApk(apk))
+            } catch (e: InvalidReleaseException) {
+                if (abi == null) throw e
+                null
+            }
+        }
+
+    /** The latest release's `update.json`, and how to find an APK it describes. */
+    private class LatestRelease(val manifestJson: String, val findApk: (ReleaseApk) -> ApkSource)
 
     private fun latestPrivateRelease(): LatestRelease {
         val release = withToken { token -> github.latestRelease(config.repo, token) }
@@ -201,11 +230,11 @@ internal class Updater(
             ?: throw InvalidReleaseException("release ${release.tag} has no $MANIFEST_NAME")
         val manifestJson = withToken { token -> github.openAsset(config.repo, manifestAsset.id, token).readManifest() }
 
-        return LatestRelease(manifestJson) { manifest ->
-            val apkAsset = release.assets.firstOrNull { it.name == manifest.apkName }
-                ?: throw InvalidReleaseException("release ${release.tag} has no ${manifest.apkName}")
-            if (apkAsset.size != manifest.apkSize) {
-                throw InvalidReleaseException("${manifest.apkName} has ${apkAsset.size} bytes, $MANIFEST_NAME says ${manifest.apkSize}")
+        return LatestRelease(manifestJson) { apk ->
+            val apkAsset = release.assets.firstOrNull { it.name == apk.name }
+                ?: throw InvalidReleaseException("release ${release.tag} has no ${apk.name}")
+            if (apkAsset.size != apk.size) {
+                throw InvalidReleaseException("${apk.name} has ${apkAsset.size} bytes, $MANIFEST_NAME says ${apk.size}")
             }
             ApkSource.PrivateAsset(apkAsset.id)
         }
@@ -215,9 +244,9 @@ internal class Updater(
         val manifestUrl = github.latestPublicAssetUrl(config.repo, MANIFEST_NAME)
         val manifestJson = openPublicAsset(manifestUrl).readManifest()
 
-        return LatestRelease(manifestJson) { manifest ->
+        return LatestRelease(manifestJson) { apk ->
             // the release's assets share one address, up to the file name
-            ApkSource.PublicUrl(URL(manifestUrl, Uri.encode(manifest.apkName)).toString())
+            ApkSource.PublicUrl(URL(manifestUrl, Uri.encode(apk.name)).toString())
         }
     }
 
@@ -247,7 +276,8 @@ internal class Updater(
      * Downloads and verifies the pending update's APK. Returns the failure, or null on success.
      *
      * An interrupted download continues where it stopped. Android ends background work after ten
-     * minutes, so a large APK can need several runs.
+     * minutes, so a large APK can need several runs. When the APK for this phone's processor is
+     * missing or invalid, the universal APK is downloaded in the same run.
      */
     suspend fun download(): UpsideError? = mutex.withLock {
         withContext(Dispatchers.IO) {
@@ -258,16 +288,12 @@ internal class Updater(
                 return@withContext null
             }
 
-            val partial = File(apkDir, "${manifest.versionCode}-partial.apk")
             mutableState.update { it.copy(update = UpdateStatus.Downloading(manifest, 0f)) }
             try {
-                fetchApk(pending, partial)
-                verifier.check(partial, manifest)?.let { throw InvalidReleaseException(it) }
-                if (!partial.renameTo(apkFile(manifest))) throw IOException("could not move the downloaded APK")
+                fetchFirstValidApk(pending)
                 mutableState.update { it.copy(error = null) }
                 null
             } catch (e: Exception) {
-                if (e is InvalidReleaseException) partial.delete()
                 fail(e)
             } finally {
                 mutableState.update { it.copy(update = statusFromStore()) }
@@ -275,15 +301,41 @@ internal class Updater(
         }
     }
 
-    private suspend fun fetchApk(pending: PendingUpdate, target: File) {
-        val manifest = pending.manifest
-        apkDir.mkdirs()
-        val offset = target.length().takeIf { it < manifest.apkSize } ?: 0L
-        if (apkDir.usableSpace < manifest.apkSize - offset) throw IOException("not enough free space for the APK")
+    /** Fetches the best APK of [pending]; when that one is missing or invalid, forgets it and tries the next. */
+    private suspend fun fetchFirstValidApk(pending: PendingUpdate) {
+        try {
+            fetchValidApk(pending.manifest, pending.downloads.first())
+        } catch (e: InvalidReleaseException) {
+            val others = pending.downloads.drop(1)
+            if (others.isEmpty()) throw e
 
-        val connection = when (val apk = pending.apk) {
-            is ApkSource.PrivateAsset -> withToken { token -> github.openAsset(config.repo, apk.id, token, offset) }
-            is ApkSource.PublicUrl -> openPublicAsset(URL(apk.url), offset)
+            val fallback = pending.copy(downloads = others)
+            store.pending = fallback
+            fetchFirstValidApk(fallback)
+        }
+    }
+
+    private suspend fun fetchValidApk(manifest: UpdateManifest, download: ApkDownload) {
+        val partial = File(apkDir, "${manifest.versionCode}-${download.abi ?: "universal"}-partial.apk")
+        try {
+            fetchApk(manifest, download, partial)
+            verifier.check(partial, manifest)?.let { throw InvalidReleaseException(it) }
+        } catch (e: InvalidReleaseException) {
+            partial.delete()
+            throw e
+        }
+        if (!partial.renameTo(apkFile(manifest))) throw IOException("could not move the downloaded APK")
+    }
+
+    private suspend fun fetchApk(manifest: UpdateManifest, download: ApkDownload, target: File) {
+        val apk = download.apk
+        apkDir.mkdirs()
+        val offset = target.length().takeIf { it < apk.size } ?: 0L
+        if (apkDir.usableSpace < apk.size - offset) throw IOException("not enough free space for the APK")
+
+        val connection = when (val source = download.source) {
+            is ApkSource.PrivateAsset -> withToken { token -> github.openAsset(config.repo, source.id, token, offset) }
+            is ApkSource.PublicUrl -> openPublicAsset(URL(source.url), offset)
         }
         // a server that can't continue answers 200 with the whole file
         val continues = connection.responseCode == HttpURLConnection.HTTP_PARTIAL
@@ -301,11 +353,11 @@ internal class Updater(
                     val count = input.read(buffer)
                     if (count < 0) break
                     written += count
-                    if (written > manifest.apkSize) throw InvalidReleaseException("the APK is larger than $MANIFEST_NAME says")
+                    if (written > apk.size) throw InvalidReleaseException("the APK is larger than $MANIFEST_NAME says")
                     digest.update(buffer, 0, count)
                     output.write(buffer, 0, count)
 
-                    val percent = (written * 100 / manifest.apkSize).toInt()
+                    val percent = (written * 100 / apk.size).toInt()
                     if (percent != reportedPercent) {
                         reportedPercent = percent
                         mutableState.update { it.copy(update = UpdateStatus.Downloading(manifest, percent / 100f)) }
@@ -314,9 +366,9 @@ internal class Updater(
             }
         }
 
-        if (written != manifest.apkSize) throw IOException("download ended after $written of ${manifest.apkSize} bytes")
+        if (written != apk.size) throw IOException("download ended after $written of ${apk.size} bytes")
         val sha256 = with(ApkVerifier) { digest.digest().toHex() }
-        if (sha256 != manifest.apkSha256) throw InvalidReleaseException("the APK's SHA-256 does not match $MANIFEST_NAME")
+        if (sha256 != apk.sha256) throw InvalidReleaseException("the APK's SHA-256 does not match $MANIFEST_NAME")
     }
 
     private fun MessageDigest.updateFrom(file: File) = file.inputStream().use { input ->
@@ -355,7 +407,10 @@ internal class Updater(
     private fun initialState(): UpsideState {
         // an update that is now installed (or older) is no longer pending
         val pending = store.pending
-        if (pending == null || pending.manifest.versionCode <= app.versionCode) clearPending()
+        val isInstalled = pending != null && pending.manifest.versionCode <= app.versionCode
+        // a restored backup can contain the pending update of a phone with another processor
+        val isForOtherPhone = pending != null && pending.downloads.any { it.abi != null && it.abi != app.abi }
+        if (pending == null || isInstalled || isForOtherPhone) clearPending()
 
         return UpsideState(
             appName = app.appName,

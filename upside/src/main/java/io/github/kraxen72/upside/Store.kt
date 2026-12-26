@@ -5,6 +5,7 @@ import android.util.AtomicFile
 import androidx.core.content.edit
 import androidx.core.util.readText
 import androidx.core.util.writeText
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -102,19 +103,16 @@ internal class Store(context: Context) {
         get() = prefs.getLong(NOTIFIED_VERSION, 0)
         set(value) = prefs.edit { putLong(NOTIFIED_VERSION, value) }
 
-    /** The newer release found by the last check, with the place to download its APK from. */
+    /** The newer release found by the last check, with the places to download its APKs from. */
     var pending: PendingUpdate?
         get() {
-            val json = prefs.getString(PENDING_MANIFEST, null) ?: return null
-            val manifest = runCatching { UpdateManifest.parse(json) }.getOrNull() ?: return null
-            val url = prefs.getString(PENDING_URL, null)
-            val apk = if (url != null) ApkSource.PublicUrl(url) else ApkSource.PrivateAsset(prefs.getLong(PENDING_ASSET, 0))
-            return PendingUpdate(manifest, apk)
+            val manifestJson = prefs.getString(PENDING_MANIFEST, null) ?: return null
+            val downloadsJson = prefs.getString(PENDING_DOWNLOADS, null) ?: return null
+            return runCatching { PendingUpdate.fromJson(manifestJson, downloadsJson) }.getOrNull()
         }
         set(value) = prefs.edit {
             putString(PENDING_MANIFEST, value?.manifest?.toJson())
-            putLong(PENDING_ASSET, (value?.apk as? ApkSource.PrivateAsset)?.id ?: 0)
-            putString(PENDING_URL, (value?.apk as? ApkSource.PublicUrl)?.url)
+            putString(PENDING_DOWNLOADS, value?.downloadsToJson())
         }
 
     /** OAuth `state` and PKCE verifier of the sign-in in progress; kept across process death. */
@@ -143,8 +141,7 @@ internal class Store(context: Context) {
         const val SKIPPED_VERSION = "skipped_version"
         const val NOTIFIED_VERSION = "notified_version"
         const val PENDING_MANIFEST = "pending_manifest"
-        const val PENDING_ASSET = "pending_asset"
-        const val PENDING_URL = "pending_url"
+        const val PENDING_DOWNLOADS = "pending_downloads"
         const val AUTH_STATE = "auth_state"
         const val AUTH_VERIFIER = "auth_verifier"
     }
@@ -174,7 +171,46 @@ internal data class Session(val account: String, val tokens: Tokens) {
     }
 }
 
-internal data class PendingUpdate(val manifest: UpdateManifest, val apk: ApkSource)
+/**
+ * A newer release and its APKs that suit this phone.
+ *
+ * @property downloads the APKs to try, best first. The last one is the universal APK. Upside removes
+ *   an APK that turned out to be missing or invalid.
+ */
+internal data class PendingUpdate(val manifest: UpdateManifest, val downloads: List<ApkDownload>) {
+    fun downloadsToJson(): String = JSONArray(downloads.map { it.toJson() }).toString()
+
+    companion object {
+        fun fromJson(manifestJson: String, downloadsJson: String): PendingUpdate {
+            val manifest = UpdateManifest.parse(manifestJson)
+            val array = JSONArray(downloadsJson)
+            val downloads = (0 until array.length()).map { ApkDownload.fromJson(array.getJSONObject(it), manifest) }
+            return PendingUpdate(manifest, downloads)
+        }
+    }
+}
+
+/** One APK of a release and where to get it. [abi] is null for the universal APK. */
+internal data class ApkDownload(val abi: String?, val apk: ReleaseApk, val source: ApkSource) {
+    fun toJson(): JSONObject {
+        val json = JSONObject().put("abi", abi)
+        return when (source) {
+            is ApkSource.PrivateAsset -> json.put("assetId", source.id)
+            is ApkSource.PublicUrl -> json.put("url", source.url)
+        }
+    }
+
+    companion object {
+        fun fromJson(json: JSONObject, manifest: UpdateManifest): ApkDownload {
+            val abi = if (json.has("abi")) json.getString("abi") else null
+            val apk = if (abi == null) manifest.apk else manifest.apksByAbi.getValue(abi)
+            val source =
+                if (json.has("url")) ApkSource.PublicUrl(json.getString("url"))
+                else ApkSource.PrivateAsset(json.getLong("assetId"))
+            return ApkDownload(abi, apk, source)
+        }
+    }
+}
 
 /** Where to download a release's APK from. */
 internal sealed interface ApkSource {

@@ -242,7 +242,9 @@ internal class Runtime(val context: Context, val config: UpsideConfig) {
     private fun notifyUnlessForeground(manifest: UpdateManifest, ready: Boolean) {
         if (isForeground) return
         if (updater.claimNotification(manifest.versionCode, ready)) return
-        if (ready) notifier.showReady(manifest) else notifier.showAvailable(manifest)
+        if (ready) return notifier.showReady(manifest)
+        val apkSize = updater.pendingApkSize ?: return
+        notifier.showAvailable(manifest, apkSize)
     }
 
     private fun isMetered(): Boolean {

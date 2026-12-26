@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "applicationId": "io.github.kraxen72.upside.sample",
+  "versionCode": 2,
+  "versionName": "1.0.2",
+  "minSdk": 28,
+  "signerSha256": "0b558c20e809e98fa79aaceeaadceff854981c686f0bcb4bfc1e56825e213311",
+  "apk": {
+    "name": "sample-universal-debug.apk",
+    "size": 30184052,
+    "sha256": "1f0c5c0f3970ca459e416ba45a933d58d5d916ad135cfc00924d6ff3cc532299"
+  },
+  "changelog": "- test",
+  "apksByAbi": {
+    "arm64-v8a": {
+      "name": "sample-arm64-v8a-debug.apk",
+      "size": 30133979,
+      "sha256": "93cf6dff2ca68e232ebcb39dca510d20306c850199cecba8914076e90fab8e7d"
+    },
+    "armeabi-v7a": {
+      "name": "sample-armeabi-v7a-debug.apk",
+      "size": 30131137,
+      "sha256": "25c29cc3702bf88002a110f71784860d185565e57e8ef50fc8c437de8a0c296b"
+    },
+    "x86": {
+      "name": "sample-x86-debug.apk",
+      "size": 30133161,
+      "sha256": "904a28de29ee295a9d99045ae7329d5e2d326111c272508dcbe091e6be9840de"
+    },
+    "x86_64": {
+      "name": "sample-x86_64-debug.apk",
+      "size": 30134640,
+      "sha256": "de32c36f41c750f4a12f2fce9fdb07c22d74c40ca94f340637bd1ba8d17cb780"
+    }
+  }
+}

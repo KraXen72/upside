@@ -4,6 +4,7 @@ import android.content.DialogInterface
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import io.github.kraxen72.upside.CheckMode
+import io.github.kraxen72.upside.ReleaseApk
 import io.github.kraxen72.upside.UpdateManifest
 import io.github.kraxen72.upside.UpdateStatus
 import io.github.kraxen72.upside.UpsideState
@@ -20,9 +21,7 @@ private val RELEASE = UpdateManifest(
     versionCode = 20,
     versionName = "2.0.0",
     minSdk = 28,
-    apkName = "app-2.0.0.apk",
-    apkSize = 1_000_000,
-    apkSha256 = "aa".repeat(32),
+    apk = ReleaseApk("app-2.0.0.apk", size = 1_000_000, sha256 = "aa".repeat(32)),
     signerSha256 = "bb".repeat(32),
     changelog = "## Changes\n- [Faster](https://example.com) start",
 )

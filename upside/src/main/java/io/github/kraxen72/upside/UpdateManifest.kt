@@ -13,11 +13,12 @@ public data class UpdateManifest(
     val versionCode: Long,
     val versionName: String,
     val minSdk: Int,
-    val apkName: String,
-    val apkSize: Long,
-    val apkSha256: String,
+    /** The universal APK, which runs on every processor type the app supports. */
+    val apk: ReleaseApk,
     val signerSha256: String,
     val changelog: String,
+    /** Smaller APKs for one processor type each, by ABI name such as `arm64-v8a`. */
+    val apksByAbi: Map<String, ReleaseApk> = emptyMap(),
 ) {
     internal fun toJson(): String = JSONObject()
         .put("schema", SCHEMA)
@@ -25,10 +26,8 @@ public data class UpdateManifest(
         .put("versionCode", versionCode)
         .put("versionName", versionName)
         .put("minSdk", minSdk)
-        .put(
-            "apk",
-            JSONObject().put("name", apkName).put("size", apkSize).put("sha256", apkSha256),
-        )
+        .put("apk", apk.toJson())
+        .put("apksByAbi", JSONObject(apksByAbi.mapValues { (_, abiApk) -> abiApk.toJson() }))
         .put("signerSha256", signerSha256)
         .put("changelog", changelog)
         .toString()
@@ -43,17 +42,18 @@ public data class UpdateManifest(
                 val schema = root.getInt("schema")
                 if (schema != SCHEMA) throw InvalidManifestException("unsupported schema $schema")
 
-                val apk = root.getJSONObject("apk")
+                val abiApks = root.optJSONObject("apksByAbi") ?: JSONObject()
                 val manifest = UpdateManifest(
                     applicationId = root.getString("applicationId"),
                     versionCode = root.getLong("versionCode"),
                     versionName = root.getString("versionName"),
                     minSdk = root.optInt("minSdk", 1),
-                    apkName = apk.getString("name"),
-                    apkSize = apk.getLong("size"),
-                    apkSha256 = normalizeHex(apk.getString("sha256")),
+                    apk = ReleaseApk.fromJson(root.getJSONObject("apk")),
                     signerSha256 = normalizeHex(root.getString("signerSha256")),
                     changelog = root.optString("changelog", ""),
+                    apksByAbi = abiApks.keys().asSequence().associateWith { abi ->
+                        ReleaseApk.fromJson(abiApks.getJSONObject(abi))
+                    },
                 )
                 manifest.validate()
                 return manifest
@@ -63,14 +63,35 @@ public data class UpdateManifest(
         }
 
         internal fun normalizeHex(value: String): String = value.replace(":", "").lowercase()
+
+        internal val SHA256_HEX = Regex("[0-9a-f]{64}")
     }
 
     private fun validate() {
-        val sha256Hex = Regex("[0-9a-f]{64}")
-        if (!sha256Hex.matches(apkSha256)) throw InvalidManifestException("apk.sha256 is not a SHA-256 hex digest")
-        if (!sha256Hex.matches(signerSha256)) throw InvalidManifestException("signerSha256 is not a SHA-256 hex digest")
-        if (apkSize <= 0) throw InvalidManifestException("apk.size must be positive")
+        apk.validate()
+        apksByAbi.values.forEach { it.validate() }
+        if (!SHA256_HEX.matches(signerSha256)) throw InvalidManifestException("signerSha256 is not a SHA-256 hex digest")
         if (versionCode <= 0) throw InvalidManifestException("versionCode must be positive")
+    }
+}
+
+/** One APK asset of a release: its file name, size in bytes and SHA-256. */
+public data class ReleaseApk(val name: String, val size: Long, val sha256: String) {
+    internal fun toJson(): JSONObject = JSONObject().put("name", name).put("size", size).put("sha256", sha256)
+
+    internal fun validate() {
+        if (!UpdateManifest.SHA256_HEX.matches(sha256)) {
+            throw InvalidManifestException("the sha256 of $name is not a SHA-256 hex digest")
+        }
+        if (size <= 0) throw InvalidManifestException("the size of $name must be positive")
+    }
+
+    internal companion object {
+        fun fromJson(json: JSONObject) = ReleaseApk(
+            name = json.getString("name"),
+            size = json.getLong("size"),
+            sha256 = UpdateManifest.normalizeHex(json.getString("sha256")),
+        )
     }
 }
 
