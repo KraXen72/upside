@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -162,6 +163,34 @@ class UpsideComposeTest {
         state = state.copy(update = UpdateStatus.Downloading(RELEASE, 0f))
         compose.waitForIdle()
         state = state.copy(update = UpdateStatus.Ready(RELEASE))
+
+        compose.onNodeWithText("Update 2.0.0 is ready").assertIsDisplayed()
+    }
+
+    @Test
+    fun `announces a download that finished while another screen was open`() {
+        var state by mutableStateOf(SIGNED_IN.copy(update = UpdateStatus.Available(RELEASE)))
+        var mainScreenOpen by mutableStateOf(true)
+        compose.setContent {
+            MaterialTheme {
+                val screens = rememberSaveableStateHolder()
+                if (mainScreenOpen) {
+                    screens.SaveableStateProvider("main") {
+                        val snackbars = remember { SnackbarHostState() }
+                        Box {
+                            UpdatePrompts(state, snackbars)
+                            SnackbarHost(snackbars)
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Update 2.0.0 is available").assertIsDisplayed()
+
+        mainScreenOpen = false
+        compose.waitForIdle()
+        state = state.copy(update = UpdateStatus.Ready(RELEASE))
+        mainScreenOpen = true
 
         compose.onNodeWithText("Update 2.0.0 is ready").assertIsDisplayed()
     }

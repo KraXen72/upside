@@ -27,11 +27,8 @@ import kotlinx.coroutines.launch
  * notification permission once instead of showing the sign-in dialog.
  */
 public object UpsideDialogs {
-    /**
-     * Version whose snackbar was shown in this process, so it appears once per release, and again
-     * when a download has finished.
-     */
-    private var announcedVersion = 0L
+    /** What the last snackbar in this process said: a version code, negative when it was ready to install. */
+    private var announced = 0L
 
     public fun attach(activity: ComponentActivity) {
         if (!Upside.isInitialized) return
@@ -93,15 +90,15 @@ public object UpsideDialogs {
 
     internal fun announce(activity: Activity, state: UpsideState) {
         val update = state.update
-        // a check reports the update as available for a moment before its download starts
-        if (update is UpdateStatus.Downloading) announcedVersion = 0
         val manifest = state.pendingUpdate ?: return
-        if (state.isPendingUpdateSkipped || manifest.versionCode == announcedVersion) return
         val ready = update is UpdateStatus.Ready
         if (!ready && update !is UpdateStatus.Available) return
 
+        val announcement = if (ready) -manifest.versionCode else manifest.versionCode
+        if (state.isPendingUpdateSkipped || announcement == announced) return
+
         val root = activity.findViewById<View>(android.R.id.content) ?: return
-        announcedVersion = manifest.versionCode
+        announced = announcement
         val message = activity.getString(
             if (ready) R.string.upside_snackbar_ready else R.string.upside_snackbar_available,
             manifest.versionName,

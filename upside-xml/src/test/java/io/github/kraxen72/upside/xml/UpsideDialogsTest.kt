@@ -53,7 +53,8 @@ class UpsideDialogsTest {
     @Test
     fun `announces the finished download after the update was available for a moment`() {
         val activity = materialActivity()
-        val statuses = listOf(UpdateStatus.Available(RELEASE), UpdateStatus.Downloading(RELEASE, 0f), UpdateStatus.Ready(RELEASE))
+        // the download itself can run while another screen is open
+        val statuses = listOf(UpdateStatus.Available(RELEASE), UpdateStatus.Ready(RELEASE))
 
         statuses.forEach { status ->
             UpsideDialogs.announce(activity, state(status))

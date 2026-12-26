@@ -64,8 +64,8 @@ public fun UpsideUpdateHost(snackbarHostState: SnackbarHostState? = null) {
 internal fun UpdatePrompts(state: UpsideState, snackbars: SnackbarHostState) {
     val context = LocalContext.current
     var dialogOpen by rememberSaveable { mutableStateOf(false) }
-    // the snackbar appears once per version and screen, and again when a download has finished
-    var announcedVersion by rememberSaveable { mutableLongStateOf(0L) }
+    // what the last snackbar said: a version code, negative when the version was ready to install
+    var announced by rememberSaveable { mutableLongStateOf(0L) }
 
     if (state.needsSignIn && !state.signInPrompted) {
         SignInDialog(state.appName)
@@ -80,13 +80,14 @@ internal fun UpdatePrompts(state: UpsideState, snackbars: SnackbarHostState) {
     // the effect stays in composition while the snackbar shows, so marking the version as
     // announced does not cancel the snackbar
     val announce = if (prompt && manifest != null) manifest else null
-    LaunchedEffect(announce?.versionCode) {
-        // a check reports the update as available for a moment before its download starts
-        if (update is UpdateStatus.Downloading) announcedVersion = 0
-        if (announce == null || announcedVersion == announce.versionCode) return@LaunchedEffect
-        announcedVersion = announce.versionCode
+    val ready = update is UpdateStatus.Ready
+    LaunchedEffect(announce?.versionCode, ready) {
+        if (announce == null) return@LaunchedEffect
+        val announcement = if (ready) -announce.versionCode else announce.versionCode
+        if (announced == announcement) return@LaunchedEffect
+        announced = announcement
         val message = context.getString(
-            if (update is UpdateStatus.Ready) R.string.upside_snackbar_ready else R.string.upside_snackbar_available,
+            if (ready) R.string.upside_snackbar_ready else R.string.upside_snackbar_available,
             announce.versionName,
         )
         val action = context.getString(R.string.upside_view)

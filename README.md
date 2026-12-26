@@ -97,7 +97,8 @@ Public apps need none of this; continue with the checklist.
    as an outside collaborator with read access. Friends accept the email invitation.
 2. In the organization's settings, create a GitHub App (Developer settings → GitHub Apps → New):
    - **Identifying and authorizing users → Redirect URI:** `upside://auth`, with wildcard matching turned on. This
-     one entry covers every app, because each app signs in through `upside://auth/<applicationId>`.
+     one entry covers every app, because each app signs in through `upside://auth/<applicationId>`. For a GitHub App
+     that serves one app, register that full address without wildcard matching.
    - **Expire user authorization tokens:** on. Upside refreshes tokens.
    - **Webhook:** off.
    - **Repository permissions:** Contents → Read-only. Releases need no other permission.
