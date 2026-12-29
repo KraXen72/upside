@@ -13,6 +13,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -22,10 +23,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import io.github.kraxen72.upside.CheckMode
 import io.github.kraxen72.upside.R
 import io.github.kraxen72.upside.UpdateStatus
@@ -52,18 +57,53 @@ public fun UpsideSignInBanner(modifier: Modifier = Modifier) {
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ),
     ) {
-        Row(
+        SignInRow(
+            text = stringResource(R.string.upside_sign_in_banner),
+            enabled = !state.isSigningIn,
+            onSignIn = { Upside.signIn(context) },
             modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.upside_sign_in_banner),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            Button(onClick = { Upside.signIn(context) }, enabled = !state.isSigningIn) {
-                Text(stringResource(R.string.upside_sign_in))
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+/** [text] with the sign-in button next to it, or below it when the longest word does not fit beside the button. */
+@Composable
+internal fun SignInRow(
+    text: String,
+    enabled: Boolean,
+    onSignIn: () -> Unit,
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current,
+) {
+    // FlowRow is experimental in this Compose version, and apps with a newer one could crash on it
+    Layout(
+        content = {
+            Text(text, style = style)
+            Button(onClick = onSignIn, enabled = enabled) { Text(stringResource(R.string.upside_sign_in)) }
+        },
+        modifier = modifier.fillMaxWidth(),
+    ) { (textMeasurable, buttonMeasurable), constraints ->
+        val gap = 8.dp.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val button = buttonMeasurable.measure(loose)
+
+        val besideButton = loose.offset(horizontal = -(button.width + gap))
+        val longestWord = textMeasurable.minIntrinsicWidth(Constraints.Infinity)
+        val fitsBeside = longestWord <= besideButton.maxWidth
+        val label = textMeasurable.measure(if (fitsBeside) besideButton else loose)
+
+        if (fitsBeside) {
+            val width = if (constraints.hasBoundedWidth) constraints.maxWidth else label.width + gap + button.width
+            val height = maxOf(label.height, button.height)
+            layout(width, height) {
+                label.placeRelative(0, (height - label.height) / 2)
+                button.placeRelative(width - button.width, (height - button.height) / 2)
+            }
+        } else {
+            layout(maxOf(label.width, button.width, constraints.minWidth), label.height + button.height) {
+                label.placeRelative(0, 0)
+                button.placeRelative(0, label.height)
             }
         }
     }
@@ -115,12 +155,11 @@ public fun UpsideSettingsSection(state: UpsideState, modifier: Modifier = Modifi
         if (state.needsSignIn) {
             ListItem(
                 headlineContent = {
-                    Text(stringResource(if (state.isSigningIn) R.string.upside_signing_in else R.string.upside_signed_out))
-                },
-                trailingContent = {
-                    Button(onClick = { Upside.signIn(context) }, enabled = !state.isSigningIn) {
-                        Text(stringResource(R.string.upside_sign_in))
-                    }
+                    SignInRow(
+                        text = stringResource(if (state.isSigningIn) R.string.upside_signing_in else R.string.upside_signed_out),
+                        enabled = !state.isSigningIn,
+                        onSignIn = { Upside.signIn(context) },
+                    )
                 },
                 colors = itemColors,
             )
